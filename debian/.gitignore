@@ -1,0 +1,22 @@
+/SOURCE
+/build/
+/source-commit
+/files
+/*.substvars
+/*.debhelper
+/*.debhelper.log
+/.debhelper/
+/debhelper-build-stamp
+/proxmox-kernel-*/
+/proxmox-headers-*/
+/proxmox-kernel-libc-dev/
+/linux-tools-*/
+/proxmox-kernel-*.prerm
+/proxmox-kernel-*.postrm
+/proxmox-kernel-*.postinst
+/proxmox-headers-*.postinst
+/source/include-binaries
+# the top-level quilt and *.patch ignore rules must not hide the patch
+# series
+!/patches/
+!/patches/**

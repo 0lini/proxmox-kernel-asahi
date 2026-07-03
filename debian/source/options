@@ -1,0 +1,6 @@
+# the build-output/ gbp export directory and the GNUmakefile convenience
+# wrapper are not part of the source package
+tar-ignore
+extend-diff-ignore = ^(build-output/|GNUmakefile$)
+# the OpenZFS tree below debian/zfsonlinux ships binary test fixtures
+include-binaries

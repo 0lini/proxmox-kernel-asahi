@@ -1,0 +1,8 @@
+proxmox-kernel-7.3 (7.3~rc4-1) trixie; urgency=medium
+
+  * initial preview of the Proxmox 7.3 kernel series, based on the
+    upstream Linux 7.3-rc4 release candidate.
+
+  * include OpenZFS 2.4.4 kernel modules.
+
+ -- Proxmox Support Team <support@proxmox.com>  Tue, 22 Sep 2026 20:52:09 +0200

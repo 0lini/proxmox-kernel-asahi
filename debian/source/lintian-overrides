@@ -1,0 +1,8 @@
+debian-control-has-dbgsym-package (in section for proxmox-kernel-*-pve-dbgsym) Package [debian/control:*]
+license-problem-gfdl-invariants invariant part is: with the :ref:`invariant sections <fdl-invariant>` being list their titles, with the :ref:`front-cover texts <fdl-cover-texts>` being list, and with the :ref:`back-cover texts <fdl-cover-texts>` being list [Documentation/userspace-api/media/fdl-appendix.rst]
+# perf's own clean must not break the package clean on unconfigured trees
+debian-rules-ignores-make-clean-error [debian/rules:*]
+# prebuilt PE test fixtures shipped by upstream perf
+source-contains-prebuilt-windows-binary [tools/perf/tests/*]
+# upstream OpenZFS test suite data
+national-encoding [debian/zfsonlinux/upstream/*]

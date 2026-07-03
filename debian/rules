@@ -1,0 +1,500 @@
+#!/usr/bin/make -f
+# -*- makefile -*-
+#
+# Proxmox kernel packaging for an in-tree workflow: the kernel source is
+# this repository itself, downstream changes are applied from
+# debian/patches and all package version information is derived from
+# debian/changelog. Release builds run through git-buildpackage, see
+# debian/README.md.
+#
+# Uncomment this to turn on verbose mode.
+#export DH_VERBOSE=1
+
+include /usr/share/dpkg/default.mk
+
+SUPPORTED_ARCHS = amd64 arm64
+ifeq ($(filter $(DEB_BUILD_ARCH),$(SUPPORTED_ARCHS)),)
+$(error Unsupported architecture: $(DEB_BUILD_ARCH). Supported: $(SUPPORTED_ARCHS))
+endif
+
+include debian/rules.d/$(DEB_BUILD_ARCH).mk
+
+MAKEFLAGS += $(subst parallel=,-j,$(filter parallel=%,${DEB_BUILD_OPTIONS}))
+
+# the kernel version (7.3.1, 7.3.0 or 7.3.0-rc4) comes from the tree
+# itself, the Debian revision acts as kernel release (ABI bump) counter.
+# Clear MAKEFLAGS so that, for example, make -n does not turn the query
+# into a dry run
+KERNEL_VER := $(shell MAKEFLAGS= $(MAKE) -s --no-print-directory -f Makefile kernelversion)
+KERNEL_MAJMIN := $(word 1,$(subst ., ,$(KERNEL_VER))).$(word 2,$(subst ., ,$(KERNEL_VER)))
+KREL := $(lastword $(subst -, ,$(DEB_VERSION)))
+
+# the changelog upstream version must be the Debian rendering of the
+# upstream tag the tree is at: 7.3.1, 7.3 (for 7.3.0) or 7.3~rc4, which
+# is what the gbp.conf upstream-tag pattern relies on. Only checked when
+# building, so that for example updateconfig works right after merging a
+# new upstream release, before the version bump
+KERNEL_VER_DEB := $(shell echo '$(KERNEL_VER)' | sed -e 's/^\([0-9]*\.[0-9]*\)\.0\([^0-9]\|$$\)/\1\2/' -e 's/-/~/')
+define check-version
+	@test '$(KERNEL_VER_DEB)' = '$(DEB_VERSION_UPSTREAM)' || \
+	    { echo "changelog upstream version $(DEB_VERSION_UPSTREAM) does not match" \
+	           "kernel $(KERNEL_VER), expected $(KERNEL_VER_DEB)" >&2; false; }
+endef
+
+PMX_LOCALVERSION := -$(KREL)-pve
+KVNAME := $(KERNEL_VER)$(PMX_LOCALVERSION)
+
+BUILD_DIR := $(CURDIR)
+# scratch space for everything that is not a direct kernel build artifact
+PMX_BUILD := debian/build
+STAMPS := $(PMX_BUILD)/stamps
+
+# release builds happen in an export below the repository's build-output/,
+# keep git from discovering the surrounding repository there so no build
+# step picks up unrelated version information from it
+export GIT_CEILING_DIRECTORIES := $(abspath $(CURDIR)/..)
+
+CHANGELOG_DATE := $(shell dpkg-parsechangelog -SDate)
+CHANGELOG_DATE_UTC_ISO := $(shell date -u -d '$(CHANGELOG_DATE)' +%Y-%m-%dT%H:%MZ)
+
+PMX_KERNEL_PKG = proxmox-kernel-$(KVNAME)
+PMX_KERNEL_SERIES_PKG = proxmox-kernel-$(KERNEL_MAJMIN)
+PMX_DEBUG_KERNEL_PKG = proxmox-kernel-$(KVNAME)-dbgsym
+PMX_HEADER_PKG = proxmox-headers-$(KVNAME)
+PMX_HEADER_SERIES_PKG = proxmox-headers-$(KERNEL_MAJMIN)
+PMX_USR_HEADER_PKG = proxmox-kernel-libc-dev
+PMX_KERNEL_SIGNING_TEMPLATE_PKG = proxmox-kernel-$(KVNAME)-signed-template
+PMX_KERNEL_SIGNED_VERSION := $(shell echo $(DEB_VERSION) | sed -e 's/-/+/')
+LINUX_TOOLS_PKG = linux-tools-$(KERNEL_MAJMIN)
+
+# gbp buildpackage export-dir (see debian/gbp.conf), all build artifacts
+# end up there
+GBP ?= gbp
+DIST = build-output
+CHANGES = $(DEB_SOURCE)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).changes
+DSC = $(DEB_SOURCE)_$(DEB_VERSION).dsc
+
+# source copy used to build the header packages without disturbing the
+# main in-tree kernel build
+KERNEL_SRC_COPY = $(PMX_BUILD)/headers-src
+
+ZFSONLINUX = debian/zfsonlinux
+MODULES = $(PMX_BUILD)/modules
+ZFSDIR = $(PMX_BUILD)/pkg-zfs
+
+# never let setlocalversion append a '+' or scm suffix, the release is
+# fully defined by KERNEL_VER and CONFIG_LOCALVERSION (see config stamp)
+export LOCALVERSION :=
+
+SKIPABI ?= 0
+
+PMX_CONFIG_OPTS = \
+$(shell grep -v '^\#' debian/rules.d/config-common.opts) \
+$(shell grep -v '^\#' debian/rules.d/config-$(DEB_BUILD_ARCH).opts 2>/dev/null)
+
+$(STAMPS) $(MODULES):
+	mkdir -p $@
+
+# debian/control is committed to git; regenerate and commit it whenever
+# debian/changelog starts a new version (it encodes KVNAME in package names)
+debian/control: debian/control.in debian/changelog
+	sed -e 's/@KVNAME@/$(KVNAME)/g' -e 's/@KVMAJMIN@/$(KERNEL_MAJMIN)/g' \
+	    < debian/control.in > debian/control
+
+$(STAMPS)/control-check: | $(STAMPS)
+	$(check-version)
+	@grep -q 'proxmox-kernel-$(KVNAME)$$' debian/control || \
+	    { echo "debian/control is out of date for $(KVNAME)," \
+	           "run 'debian/rules debian/control' and commit the result" >&2; false; }
+	touch $@
+
+# generated maintainer scripts and the instantiated signing template are
+# build products, they are not committed
+$(STAMPS)/templates: $(STAMPS)/control-check
+	sed -e 's/@@KVNAME@@/$(KVNAME)/g' < debian/proxmox-kernel.prerm.in > debian/$(PMX_KERNEL_PKG).prerm
+	sed -e 's/@@KVNAME@@/$(KVNAME)/g' < debian/proxmox-kernel.postrm.in > debian/$(PMX_KERNEL_PKG).postrm
+	sed -e 's/@@KVNAME@@/$(KVNAME)/g' < debian/proxmox-kernel.postinst.in > debian/$(PMX_KERNEL_PKG).postinst
+	sed -e 's/@@KVNAME@@/$(KVNAME)/g' < debian/proxmox-headers.postinst.in > debian/$(PMX_HEADER_PKG).postinst
+	sed -e 's/@@KVMAJMIN@@/$(KERNEL_MAJMIN)/g' -e 's/@@KVNAME@@/$(KVNAME)/g' \
+	    < debian/proxmox-kernel-meta.postrm.in > debian/$(PMX_KERNEL_SERIES_PKG).postrm
+	sed -e 's/@@KVMAJMIN@@/$(KERNEL_MAJMIN)/g' -e 's/@@KVNAME@@/$(KVNAME)/g' \
+	    < debian/proxmox-kernel-meta.postinst.in > debian/$(PMX_KERNEL_SERIES_PKG).postinst
+	chmod +x debian/$(PMX_KERNEL_PKG).prerm
+	chmod +x debian/$(PMX_KERNEL_PKG).postrm
+	chmod +x debian/$(PMX_KERNEL_PKG).postinst
+	chmod +x debian/$(PMX_KERNEL_SERIES_PKG).postrm
+	chmod +x debian/$(PMX_KERNEL_SERIES_PKG).postinst
+	chmod +x debian/$(PMX_HEADER_PKG).postinst
+	rm -rf $(PMX_BUILD)/signing-template
+	mkdir -p $(PMX_BUILD)/signing-template
+	cp -a debian/signing-template/source $(PMX_BUILD)/signing-template/source
+	sed -e '1 s/proxmox-kernel/proxmox-kernel-signed/' -e '1 s/$(DEB_VERSION)/$(PMX_KERNEL_SIGNED_VERSION)/' \
+	    < debian/changelog > $(PMX_BUILD)/signing-template/changelog
+	sed -e 's/@KVNAME@/$(KVNAME)/g' -e 's/@KVMAJMIN@/$(KERNEL_MAJMIN)/g' \
+	    -e 's/@UNSIGNED_VERSION@/$(DEB_VERSION)/g' -e 's/@ARCH@/$(DEB_BUILD_ARCH)/g' \
+	    < debian/signing-template/control.in > $(PMX_BUILD)/signing-template/control
+	sed -e 's/@KVNAME@/$(KVNAME)/g' < debian/signing-template/files.json.in > $(PMX_BUILD)/signing-template/files.json
+	sed -e 's/@KVNAME@/$(KVNAME)/g' -e 's/@PKG_VERSION@/$(DEB_VERSION)/' \
+	    < debian/signing-template/rules.in > $(PMX_BUILD)/signing-template/rules
+	sed -e 's/@@KVNAME@@/$(KVNAME)/g' < debian/proxmox-kernel.prerm.in > $(PMX_BUILD)/signing-template/prerm
+	sed -e 's/@@KVNAME@@/$(KVNAME)/g' < debian/proxmox-kernel.postrm.in > $(PMX_BUILD)/signing-template/postrm
+	sed -e 's/@@KVNAME@@/$(KVNAME)/g' < debian/proxmox-kernel.postinst.in > $(PMX_BUILD)/signing-template/postinst
+	touch $@
+
+# debian/source-commit is written by the gbp postexport hook, as the
+# exported tree carries no git metadata
+debian/SOURCE:
+	printf 'git clone git://git.proxmox.com/git/proxmox-kernel.git\ngit checkout %s\n' \
+	    "$$(cat debian/source-commit 2>/dev/null || git rev-parse HEAD 2>/dev/null || echo unknown)" > $@
+
+build: $(STAMPS)/compile $(STAMPS)/tools-compile $(STAMPS)/modules-compile
+build-arch: build
+build-indep:
+
+install: $(STAMPS)/install $(STAMPS)/tools-install $(STAMPS)/headers-install $(STAMPS)/usr-headers-install debian/SOURCE
+	dh_installdocs -A debian/copyright debian/SOURCE
+	dh_installchangelogs
+	dh_installman
+	dh_strip_nondeterminism
+	dh_compress
+	dh_fixperms
+
+binary: install
+	debian/rules fwcheck abicheck
+	dh_strip -N$(PMX_HEADER_PKG) -N$(PMX_USR_HEADER_PKG) -Xvmlinux -Xvmlinuz
+	dh_makeshlibs
+	dh_shlibdeps
+	dh_installdeb
+	dh_gencontrol -- -Vkernel:debarch=$(DEB_BUILD_ARCH) '-Vkernel:grub-recommends=$(GRUB_RECOMMENDS)'
+	dh_md5sums
+	dh_builddeb
+
+binary-arch: binary
+binary-indep:
+
+.PHONY: build build-arch build-indep install binary binary-arch binary-indep
+
+$(STAMPS)/config: $(STAMPS)/templates
+	cp debian/config/config-$(DEB_BUILD_ARCH) .config
+	scripts/config $(PMX_CONFIG_OPTS)
+	scripts/config -d LOCALVERSION_AUTO --set-str LOCALVERSION '$(PMX_LOCALVERSION)'
+	$(MAKE) olddefconfig
+	# fail early if the tree would not produce the expected release string
+	$(MAKE) -s syncconfig
+	test "$$($(MAKE) -s kernelrelease)" = '$(KVNAME)' || \
+	    { echo "kernelrelease '$$($(MAKE) -s kernelrelease)' does not match expected '$(KVNAME)'" >&2; false; }
+	# copy to allow building headers in parallel to kernel/module compilation
+	rm -rf $(KERNEL_SRC_COPY)
+	rsync -a --exclude='/.git' --exclude='/.pc' --exclude='/debian' \
+	    --exclude='/build-output' \
+	    $(CURDIR)/ $(KERNEL_SRC_COPY)/
+	touch $@
+
+$(STAMPS)/compile: $(STAMPS)/config
+	$(MAKE) KBUILD_BUILD_TIMESTAMP='$(CHANGELOG_DATE)' \
+	    KBUILD_BUILD_VERSION_TIMESTAMP="PMX $(DEB_VERSION) ($(CHANGELOG_DATE_UTC_ISO))"
+	touch $@
+
+$(STAMPS)/install: $(STAMPS)/compile $(STAMPS)/modules-compile debian/SOURCE
+	rm -rf debian/$(PMX_KERNEL_PKG)
+	mkdir -p debian/$(PMX_KERNEL_PKG)/usr/lib/modules/$(KVNAME)
+	mkdir debian/$(PMX_KERNEL_PKG)/boot
+	install -m 644 .config debian/$(PMX_KERNEL_PKG)/boot/config-$(KVNAME)
+	install -m 644 System.map debian/$(PMX_KERNEL_PKG)/boot/System.map-$(KVNAME)
+	install -m 644 $(KERNEL_IMAGE_PATH) debian/$(PMX_KERNEL_PKG)/boot/$(KERNEL_INSTALL_FILE)-$(KVNAME)
+	$(MAKE) INSTALL_MOD_PATH=$(CURDIR)/debian/$(PMX_KERNEL_PKG)/usr/ modules_install
+	# install zfs drivers
+	install -d -m 0755 debian/$(PMX_KERNEL_PKG)/usr/lib/modules/$(KVNAME)/zfs
+	install -m 644 $(MODULES)/zfs.ko $(MODULES)/spl.ko debian/$(PMX_KERNEL_PKG)/usr/lib/modules/$(KVNAME)/zfs
+	# remove firmware
+	rm -rf debian/$(PMX_KERNEL_PKG)/lib/firmware debian/$(PMX_KERNEL_PKG)/usr/lib/firmware
+
+ifeq ($(filter pkg.proxmox-kernel.debug,$(DEB_BUILD_PROFILES)),)
+	echo "'pkg.proxmox-kernel.debug' build profile disabled, skipping -dbgsym creation"
+else
+	echo "'pkg.proxmox-kernel.debug' build profile enabled, creating -dbgsym contents"
+	mkdir -p debian/$(PMX_DEBUG_KERNEL_PKG)/usr/lib/debug/usr/lib/modules/$(KVNAME)
+	mkdir debian/$(PMX_DEBUG_KERNEL_PKG)/usr/lib/debug/boot
+	install -m 644 vmlinux debian/$(PMX_DEBUG_KERNEL_PKG)/usr/lib/debug/boot/vmlinux-$(KVNAME)
+	cp -r debian/$(PMX_KERNEL_PKG)/usr/lib/modules/$(KVNAME) debian/$(PMX_DEBUG_KERNEL_PKG)/usr/lib/debug/usr/lib/modules/
+	rm -f debian/$(PMX_DEBUG_KERNEL_PKG)/usr/lib/debug/usr/lib/modules/$(KVNAME)/source
+	rm -f debian/$(PMX_DEBUG_KERNEL_PKG)/usr/lib/debug/usr/lib/modules/$(KVNAME)/build
+	rm -f debian/$(PMX_DEBUG_KERNEL_PKG)/usr/lib/debug/usr/lib/modules/$(KVNAME)/modules.*
+endif
+
+	# strip debug info
+	find debian/$(PMX_KERNEL_PKG)/usr/lib/modules -name \*.ko -print | while read f ; do strip --strip-debug "$$f"; done
+
+	# sign modules using ephemeral, embedded key
+	if grep -q CONFIG_MODULE_SIG=y .config ; then \
+		find debian/$(PMX_KERNEL_PKG)/usr/lib/modules -name \*.ko -print | while read f ; do \
+			./scripts/sign-file sha512 ./certs/signing_key.pem ./certs/signing_key.x509 "$$f" ; \
+		done; \
+	fi
+	# finalize
+	/sbin/depmod -b debian/$(PMX_KERNEL_PKG)/usr/ $(KVNAME)
+	# Autogenerate blacklist for watchdog devices (see debian/README.md)
+	install -m 0755 -d debian/$(PMX_KERNEL_PKG)/usr/lib/modprobe.d
+	ls debian/$(PMX_KERNEL_PKG)/usr/lib/modules/$(KVNAME)/kernel/drivers/watchdog/ > $(PMX_BUILD)/watchdog-blacklist.tmp
+	echo ipmi_watchdog.ko >> $(PMX_BUILD)/watchdog-blacklist.tmp
+	cat $(PMX_BUILD)/watchdog-blacklist.tmp | sed -e 's/^/blacklist /' -e 's/.ko$$//' | sort -u \
+	    > debian/$(PMX_KERNEL_PKG)/usr/lib/modprobe.d/blacklist_$(PMX_KERNEL_PKG).conf
+
+	cp debian/proxmox_prevent_autoload.conf \
+	    debian/$(PMX_KERNEL_PKG)/usr/lib/modprobe.d/proxmox_prevent_autoload_$(PMX_KERNEL_PKG).conf
+	rm -f debian/$(PMX_KERNEL_PKG)/usr/lib/modules/$(KVNAME)/source
+	rm -f debian/$(PMX_KERNEL_PKG)/usr/lib/modules/$(KVNAME)/build
+
+	# copy signing template contents
+	rm -rf debian/$(PMX_KERNEL_SIGNING_TEMPLATE_PKG)
+	mkdir -p debian/$(PMX_KERNEL_SIGNING_TEMPLATE_PKG)/usr/share/code-signing/$(PMX_KERNEL_SIGNING_TEMPLATE_PKG)/source-template/debian
+	cp -R debian/copyright \
+		debian/SOURCE \
+		$(PMX_BUILD)/signing-template/rules \
+		$(PMX_BUILD)/signing-template/control \
+		$(PMX_BUILD)/signing-template/source \
+		$(PMX_BUILD)/signing-template/changelog \
+		$(PMX_BUILD)/signing-template/prerm \
+		$(PMX_BUILD)/signing-template/postrm \
+		$(PMX_BUILD)/signing-template/postinst \
+		debian/$(PMX_KERNEL_SIGNING_TEMPLATE_PKG)/usr/share/code-signing/$(PMX_KERNEL_SIGNING_TEMPLATE_PKG)/source-template/debian
+	cp $(PMX_BUILD)/signing-template/files.json \
+	    debian/$(PMX_KERNEL_SIGNING_TEMPLATE_PKG)/usr/share/code-signing/$(PMX_KERNEL_SIGNING_TEMPLATE_PKG)/
+
+	# only clean-up signing key now to allow continuing build if anything from above fails
+	if grep -q CONFIG_MODULE_SIG=y .config ; then \
+		rm ./certs/signing_key.pem ; \
+	fi
+
+	touch $@
+
+$(STAMPS)/tools-compile: $(STAMPS)/compile
+	$(MAKE) -C tools/perf prefix=/usr NO_LIBTRACEEVENT=1 HAVE_NO_LIBBFD=1 HAVE_CPLUS_DEMANGLE_SUPPORT=1 NO_LIBPYTHON=1 NO_LIBPERL=1 NO_LIBCRYPTO=1 PYTHON=python3
+	echo "checking GPL-2 only perf binary for library linkage with incompatible licenses.."
+	! ldd tools/perf/perf | grep -q -E '\blibbfd'
+	! ldd tools/perf/perf | grep -q -E '\blibcrypto'
+	$(MAKE) -C tools/perf NO_LIBTRACEEVENT=1 man
+	touch $@
+
+$(STAMPS)/tools-install: $(STAMPS)/tools-compile
+	rm -rf debian/$(LINUX_TOOLS_PKG)
+	mkdir -p debian/$(LINUX_TOOLS_PKG)/usr/bin
+	mkdir -p debian/$(LINUX_TOOLS_PKG)/usr/share/man/man1
+	install -m 755 tools/perf/perf debian/$(LINUX_TOOLS_PKG)/usr/bin/perf_$(KERNEL_MAJMIN)
+	for i in tools/perf/Documentation/*.1; do \
+	    fname="$${i##*/}"; manname="$${fname%.1}"; \
+	    install -m644 "$$i" "debian/$(LINUX_TOOLS_PKG)/usr/share/man/man1/$${manname}_$(KERNEL_MAJMIN).1"; \
+	done
+	touch $@
+
+$(STAMPS)/headers-prepare: $(STAMPS)/config
+	rm -rf debian/$(PMX_HEADER_PKG)
+	mkdir -p debian/$(PMX_HEADER_PKG)/usr/src/linux-headers-$(KVNAME)
+	install -m 0644 .config debian/$(PMX_HEADER_PKG)/usr/src/linux-headers-$(KVNAME)
+	$(MAKE) -C $(KERNEL_SRC_COPY) mrproper
+	cd $(KERNEL_SRC_COPY); find . -path './include/*' -prune \
+	    -o -path './Documentation' -prune \
+	    -o -path './scripts' -prune \
+	    -o -type f \
+	    \( \
+	        -name 'Makefile*' \
+	        -o -name 'Kconfig*' \
+	        -o -name 'Kbuild*' \
+	        -o -name '*.sh' \
+	        -o -name '*.pl' \
+	    \) \
+	    -print | cpio -pd --preserve-modification-time $(BUILD_DIR)/debian/$(PMX_HEADER_PKG)/usr/src/linux-headers-$(KVNAME)
+	cd $(KERNEL_SRC_COPY); \
+	    ( \
+	        find arch/$(KERNEL_HEADER_ARCH) -name include -type d -print | \
+	        xargs -n1 -i: find : -type f \
+	    ) | \
+	    cpio -pd --preserve-modification-time $(BUILD_DIR)/debian/$(PMX_HEADER_PKG)/usr/src/linux-headers-$(KVNAME)
+	touch $@
+
+$(STAMPS)/headers-compile: $(STAMPS)/headers-prepare
+	# set output to subdir of source to reduce number of hardcoded paths in output files
+	rm -rf $(BUILD_DIR)/$(KERNEL_SRC_COPY)/$(PMX_HEADER_PKG)
+	mkdir -p $(BUILD_DIR)/$(KERNEL_SRC_COPY)/$(PMX_HEADER_PKG)
+	cp .config $(BUILD_DIR)/$(KERNEL_SRC_COPY)/$(PMX_HEADER_PKG)/.config
+	$(MAKE) -C $(KERNEL_SRC_COPY) O=$(BUILD_DIR)/$(KERNEL_SRC_COPY)/$(PMX_HEADER_PKG) -j1 syncconfig modules_prepare prepare scripts
+	cd $(KERNEL_SRC_COPY); cp -a include scripts $(BUILD_DIR)/debian/$(PMX_HEADER_PKG)/usr/src/linux-headers-$(KVNAME)
+	find $(BUILD_DIR)/$(KERNEL_SRC_COPY)/$(PMX_HEADER_PKG) -name \*.o.ur-\* -o -name '*.cmd' | xargs rm -f
+	rsync --ignore-existing -r -v -a $(addprefix $(BUILD_DIR)/$(KERNEL_SRC_COPY)/$(PMX_HEADER_PKG)/,arch include kernel scripts tools) \
+	    $(BUILD_DIR)/debian/$(PMX_HEADER_PKG)/usr/src/linux-headers-$(KVNAME)/
+	rm -rf $(BUILD_DIR)/$(KERNEL_SRC_COPY)
+	touch $@
+
+$(STAMPS)/headers-install: $(STAMPS)/compile $(STAMPS)/modules-compile $(STAMPS)/headers-compile
+	cp include/generated/compile.h debian/$(PMX_HEADER_PKG)/usr/src/linux-headers-$(KVNAME)/include/generated/compile.h
+	install -m 0644 Module.symvers debian/$(PMX_HEADER_PKG)/usr/src/linux-headers-$(KVNAME)
+	mkdir -p debian/$(PMX_HEADER_PKG)/usr/lib/modules/$(KVNAME)
+	ln -sf /usr/src/linux-headers-$(KVNAME) debian/$(PMX_HEADER_PKG)/usr/lib/modules/$(KVNAME)/build
+	touch $@
+
+$(STAMPS)/usr-headers-install: PKG_DIR = debian/$(PMX_USR_HEADER_PKG)
+$(STAMPS)/usr-headers-install: OUT_DIR = $(PKG_DIR)/usr
+$(STAMPS)/usr-headers-install: $(STAMPS)/config
+	rm -rf '$(PKG_DIR)'
+	mkdir -p  '$(PKG_DIR)'
+	$(MAKE) headers_install ARCH=$(KERNEL_HEADER_ARCH) INSTALL_HDR_PATH='$(CURDIR)'/$(OUT_DIR)
+	rm -rf $(OUT_DIR)/include/drm $(OUT_DIR)/include/scsi
+	find $(OUT_DIR)/include \( -name .install -o -name ..install.cmd \) -execdir rm {} +
+
+# Move include/asm to arch-specific directory
+	mkdir -p $(OUT_DIR)/include/$(DEB_HOST_MULTIARCH)
+	mv $(OUT_DIR)/include/asm $(OUT_DIR)/include/$(DEB_HOST_MULTIARCH)/
+	test ! -d $(OUT_DIR)/include/arch || \
+		mv $(OUT_DIR)/include/arch $(OUT_DIR)/include/$(DEB_HOST_MULTIARCH)/
+	touch $@
+
+$(STAMPS)/modules-compile: $(MODULES)/zfs.ko
+	touch $@
+
+# extract and patch the ZFS sources from the zfsonlinux packaging
+# submodule so the kernel modules can be built against this tree
+$(STAMPS)/zfs-prepare: | $(STAMPS)
+	test -f $(ZFSONLINUX)/Makefile -a -f $(ZFSONLINUX)/upstream/META || \
+	    { echo "zfsonlinux submodule (or its nested upstream submodule) not" \
+	           "initialized, run 'git submodule update --init --recursive'" >&2; false; }
+	rm -rf $(PMX_BUILD)/zfsonlinux $(ZFSDIR)
+	rsync -a --exclude='.git' $(ZFSONLINUX)/ $(PMX_BUILD)/zfsonlinux/
+	$(MAKE) -C $(PMX_BUILD)/zfsonlinux kernel
+	touch $@
+
+# --enable-linux-experimental only relaxes the hard stop on kernels newer
+# than the Linux-Maximum declared in the OpenZFS META file, needed while
+# the packaged ZFS release does not yet officially list this kernel series
+$(MODULES)/zfs.ko: $(STAMPS)/compile $(STAMPS)/zfs-prepare | $(MODULES)
+	cd $(ZFSDIR); ./autogen.sh
+	cd $(ZFSDIR); ./configure --with-config=kernel --enable-linux-experimental \
+	    --with-linux=$(BUILD_DIR) --with-linux-obj=$(BUILD_DIR)
+	$(MAKE) -C $(ZFSDIR)
+	cp $(ZFSDIR)/module/zfs.ko $(ZFSDIR)/module/spl.ko $(MODULES)/
+
+$(PMX_BUILD)/fwlist-$(KVNAME)-$(DEB_BUILD_ARCH): $(STAMPS)/compile $(STAMPS)/modules-compile
+	debian/scripts/find-firmware.pl debian/$(PMX_KERNEL_PKG)/usr/lib/modules/$(KVNAME) > $@.tmp
+	mv $@.tmp $@
+
+FWLIST_PREV = debian/fwlist/fwlist-previous-$(DEB_BUILD_ARCH)
+HAVE_FWLIST_PREV := $(shell test -s $(FWLIST_PREV) && echo yes)
+.PHONY: fwcheck
+fwcheck: $(PMX_BUILD)/fwlist-$(KVNAME)-$(DEB_BUILD_ARCH)
+ifeq ($(HAVE_FWLIST_PREV),)
+	@echo "II: No previous firmware list for $(DEB_BUILD_ARCH), skipping check"
+else
+	@echo "checking fwlist for changes since last built firmware package.."
+	@echo "if this check fails, add $(PMX_BUILD)/fwlist-$(KVNAME)-$(DEB_BUILD_ARCH) to the pve-firmware repository and upload a new firmware package together with the $(KVNAME) kernel"
+	LC_ALL=C.utf8 sort $(FWLIST_PREV) | uniq > $(PMX_BUILD)/fwlist-previous.sorted
+	LC_ALL=C.utf8 sort $(PMX_BUILD)/fwlist-$(KVNAME)-$(DEB_BUILD_ARCH) | uniq > $(PMX_BUILD)/fwlist-$(KVNAME)-$(DEB_BUILD_ARCH).sorted
+	diff -up -N $(PMX_BUILD)/fwlist-previous.sorted $(PMX_BUILD)/fwlist-$(KVNAME)-$(DEB_BUILD_ARCH).sorted > $(PMX_BUILD)/fwlist.diff
+	rm $(PMX_BUILD)/fwlist.diff $(PMX_BUILD)/fwlist-previous.sorted $(PMX_BUILD)/fwlist-$(KVNAME)-$(DEB_BUILD_ARCH).sorted
+	@echo "done, no need to rebuild pve-firmware"
+endif
+
+$(PMX_BUILD)/abi-$(KVNAME)-$(DEB_BUILD_ARCH): $(STAMPS)/compile
+	debian/scripts/abi-generate debian/$(PMX_HEADER_PKG)/usr/src/linux-headers-$(KVNAME)/Module.symvers $@ $(KVNAME)
+
+HAVE_ABI_PREV := $(wildcard debian/abi/abi-prev-*-$(DEB_BUILD_ARCH))
+.PHONY: abicheck
+abicheck: debian/scripts/abi-check $(PMX_BUILD)/abi-$(KVNAME)-$(DEB_BUILD_ARCH) $(HAVE_ABI_PREV) debian/abi/abi-blacklist
+ifeq ($(HAVE_ABI_PREV),)
+	@echo "II: No previous ABI for $(DEB_BUILD_ARCH), skipping check"
+else
+	debian/scripts/abi-check $(PMX_BUILD)/abi-$(KVNAME)-$(DEB_BUILD_ARCH) $(HAVE_ABI_PREV) $(SKIPABI)
+endif
+
+# convenience targets for developers, not used by dpkg-buildpackage
+
+# gbp builds from the committed state of the packaging branch, see debian/README.md for testing
+# uncommitted changes
+.PHONY: deb
+deb:
+	$(check-version)
+	$(GBP) buildpackage $(GBP_OPTS) -b
+	lintian $(DIST)/$(PMX_KERNEL_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb
+	lintian $(DIST)/$(LINUX_TOOLS_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb
+	@echo "built packages available in $(DIST)/"
+
+$(DIST)/$(CHANGES):
+	$(MAKE) -f debian/rules deb
+
+# the orig tarball gets generated from the upstream tag via git archive,
+# the debian tarball carries debian/patches as committed
+.PHONY: dsc
+dsc:
+	$(check-version)
+	$(GBP) buildpackage $(GBP_OPTS) -S -d
+	lintian $(DIST)/$(DSC)
+
+.PHONY: sbuild
+sbuild: dsc
+	cd $(DIST) && sbuild $(DSC)
+
+# refresh the committed kernel config for the current build architecture,
+# e.g. after merging in a new upstream release. Kconfig options added by
+# downstream patches only exist in a patched tree, so run this on the
+# 'gbp pq' patch-queue branch
+.PHONY: updateconfig
+updateconfig:
+	cp debian/config/config-$(DEB_BUILD_ARCH) .config
+	scripts/config $(PMX_CONFIG_OPTS)
+	scripts/config -d LOCALVERSION_AUTO --set-str LOCALVERSION ''
+	@echo "options new to the committed config, olddefconfig applies their defaults:"
+	@$(MAKE) -s listnewconfig
+	$(MAKE) olddefconfig
+	# Kconfig silently disables options whose tools are missing, like BTF without pahole, and
+	# olddefconfig would keep them disabled in the committed config from then on
+	@grep -q '^CONFIG_RUST_IS_AVAILABLE=y' .config && ! grep -q '^CONFIG_PAHOLE_VERSION=0$$' .config || \
+	    { echo "pahole or the Rust toolchain are missing, install the build dependencies" >&2; false; }
+	cp .config debian/config/config-$(DEB_BUILD_ARCH)
+
+# call after an ABI bump with the header deb built and available in
+# $(DIST)
+HDR_DEB = $(PMX_HEADER_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb
+.PHONY: abiupdate
+abiupdate: debian/abi/abi-prev-$(KVNAME)-$(DEB_BUILD_ARCH)
+# on the patch-queue branch, 'gbp pq export' would turn the commit into a kernel patch
+debian/abi/abi-prev-$(KVNAME)-$(DEB_BUILD_ARCH): $(PMX_BUILD)/abi-tmp-$(KVNAME)-$(DEB_BUILD_ARCH)
+	@case "$$(git branch --show-current)" in patch-queue/*) \
+	    echo "on a patch-queue branch, run 'gbp pq switch' first" >&2; false;; esac
+	@git diff --cached --quiet || \
+	    { echo "staged changes present, commit or unstage them first" >&2; false; }
+	-git rm -q 'debian/abi/abi-prev-*-$(DEB_BUILD_ARCH)'
+	mv $< $@
+	git add $@
+	git commit -s -m "update ABI file for $(KVNAME) ($(DEB_BUILD_ARCH))" \
+	    -m "(generated with debian/scripts/abi-generate)" -- 'debian/abi/abi-prev-*-$(DEB_BUILD_ARCH)'
+	@echo "update abi-prev-$(KVNAME)-$(DEB_BUILD_ARCH) committed!"
+
+$(PMX_BUILD)/abi-tmp-$(KVNAME)-$(DEB_BUILD_ARCH):
+	@test -e $(DIST)/$(HDR_DEB) || (echo "need $(DIST)/$(HDR_DEB) to extract ABI data!" && false)
+	mkdir -p $(PMX_BUILD)
+	debian/scripts/abi-generate $(DIST)/$(HDR_DEB) $@ $(KVNAME) 1
+
+.PHONY: upload
+upload: UPLOAD_DIST ?= $(DEB_DISTRIBUTION)
+upload: $(DIST)/$(CHANGES)
+	tar cf - -C $(DIST) $(PMX_KERNEL_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	    $(PMX_KERNEL_SERIES_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	    $(PMX_HEADER_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	    $(PMX_HEADER_SERIES_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	    $(LINUX_TOOLS_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	    $(LINUX_TOOLS_PKG)-dbgsym_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	    $(PMX_KERNEL_SIGNING_TEMPLATE_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	    | ssh -X repoman@repo.proxmox.com -- upload --product pve,pmg,pbs,pdm --dist $(UPLOAD_DIST) --arch $(DEB_BUILD_ARCH)
+
+.PHONY: clean
+clean:
+	dh_clean
+	rm -rf debian/SOURCE $(PMX_BUILD)
+	rm -f debian/proxmox-kernel-*.prerm debian/proxmox-kernel-*.postrm debian/proxmox-kernel-*.postinst
+	rm -f debian/proxmox-headers-*.postinst
+	-$(MAKE) -C tools/perf clean >/dev/null 2>&1
+	$(MAKE) mrproper
+
+# remove all exports and build artifacts; unlike clean this does not run
+# mrproper, which the GNUmakefile refuses in the unpatched packaging tree
+.PHONY: distclean
+distclean:
+	rm -rf $(DIST) debian/source/include-binaries

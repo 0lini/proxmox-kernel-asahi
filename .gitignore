@@ -97,6 +97,11 @@ modules.order
 /tar-install/
 
 #
+# Proxmox packaging build directory (gbp buildpackage export-dir)
+#
+/build-output/
+
+#
 # pacman files (make pacman-pkg)
 #
 /PKGBUILD
