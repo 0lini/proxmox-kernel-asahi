@@ -1,0 +1,3 @@
+[submodule "debian/zfsonlinux"]
+	path = debian/zfsonlinux
+	url = https://git.proxmox.com/git/zfsonlinux.git
