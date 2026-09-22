@@ -1,0 +1,10 @@
+0001-kbuild-keep-the-debian-directory-on-make-mrproper.patch
+0002-Make-mkcompile_h-accept-an-alternate-timestamp-string.patch
+0003-wireless-Add-Debian-wireless-regdb-certificates.patch
+0004-bridge-keep-MAC-of-first-assigned-port.patch
+0005-pci-Enable-overrides-for-missing-ACS-capabilities-4.15.patch
+0006-kvm-disable-default-dynamic-halt-polling-growth.patch
+0007-net-core-downgrade-unregister_netdevice-refcount-leak-fro.patch
+0008-kvm-xsave-set-mask-out-PKRU-bit-in-xfeatures-if-vCPU-has-.patch
+0009-allow-opt-in-to-allow-pass-through-on-broken-hardware.patch
+0010-modpost-do-not-emit-invalid-empty-extended-modversion-sec.patch

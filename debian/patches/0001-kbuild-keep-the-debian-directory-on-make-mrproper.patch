@@ -1,0 +1,27 @@
+From: Thomas Lamprecht <t.lamprecht@proxmox.com>
+Date: Sat, 4 Jul 2026 00:10:04 +0200
+Subject: kbuild: keep the debian directory on make mrproper
+
+On this branch debian/ holds the tracked Proxmox kernel packaging,
+not transient make deb-pkg output, so mrproper must not delete it.
+The zfsonlinux submodule checkout below debian/ would otherwise get
+wiped as well.
+
+Signed-off-by: Thomas Lamprecht <t.lamprecht@proxmox.com>
+---
+ Makefile | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Makefile b/Makefile
+index 751a086..15493f2 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1777,7 +1777,7 @@ CLEAN_FILES += vmlinux.symvers modules-only.symvers \
+ # Directories & files removed with 'make mrproper'
+ MRPROPER_FILES += include/config include/generated          \
+ 		  arch/$(SRCARCH)/include/generated .objdiff \
+-		  debian snap tar-install PKGBUILD pacman \
++		  snap tar-install PKGBUILD pacman \
+ 		  .config .config.old .version \
+ 		  Module.symvers \
+ 		  certs/signing_key.pem \
