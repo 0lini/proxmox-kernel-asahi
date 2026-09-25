@@ -1,0 +1,80 @@
+From: Jeremy Cline <jcline@redhat.com>
+Date: Wed, 15 Jul 2026 14:03:12 +0200
+Subject: security: lockdown: expose a function to lock the kernel down
+
+In order to automatically lock down kernels running on UEFI machines
+booted in Secure Boot mode, expose the lock_kernel_down() function.
+
+This includes the Fedora/RHEL follow-up fix that made
+security_lock_kernel_down() a normal function defined directly in
+security/lockdown/lockdown.c instead of an LSM hook, as upstream
+commit 77b644c39d6a ("init/main.c: Initialize early LSMs after arch
+code, static keys and calls") initializes LSM hooks only after
+setup_arch() runs, which left the kernel silently unlocked despite
+Secure Boot (CVE-2025-1272). Squashed here to keep every commit
+buildable.
+
+Upstream Status: RHEL only
+Signed-off-by: Jeremy Cline <jcline@redhat.com>
+(cherry picked from commit a533eecf50e751591563a6cdb6272175015e8822
+ and squashed fix 47464a05effce68a1da17f8ea90ba938ca74edd5 from the
+ Ubuntu kernel tree)
+Signed-off-by: Thomas Lamprecht <t.lamprecht@proxmox.com>
+---
+ include/linux/lsm_hook_defs.h |  1 +
+ include/linux/security.h      |  9 +++++++++
+ security/lockdown/lockdown.c  | 11 +++++++++++
+ 3 files changed, 21 insertions(+)
+
+diff --git a/include/linux/lsm_hook_defs.h b/include/linux/lsm_hook_defs.h
+index 65c9609..2cc243e 100644
+--- a/include/linux/lsm_hook_defs.h
++++ b/include/linux/lsm_hook_defs.h
+@@ -456,6 +456,7 @@ LSM_HOOK(int, 0, bpf_token_capable, const struct bpf_token *token, int cap)
+ 
+ LSM_HOOK(int, 0, locked_down, enum lockdown_reason what)
+ 
++
+ #ifdef CONFIG_PERF_EVENTS
+ LSM_HOOK(int, 0, perf_event_open, int type)
+ LSM_HOOK(int, 0, perf_event_alloc, struct perf_event *event)
+diff --git a/include/linux/security.h b/include/linux/security.h
+index 153e904..2ee3a89 100644
+--- a/include/linux/security.h
++++ b/include/linux/security.h
+@@ -2439,4 +2439,13 @@ static inline void security_initramfs_populated(void)
+ }
+ #endif /* CONFIG_SECURITY */
+ 
++#ifdef CONFIG_SECURITY_LOCKDOWN_LSM
++extern int security_lock_kernel_down(const char *where, enum lockdown_reason level);
++#else
++static inline int security_lock_kernel_down(const char *where, enum lockdown_reason level)
++{
++	return 0;
++}
++#endif /* CONFIG_SECURITY_LOCKDOWN_LSM */
++
+ #endif /* ! __LINUX_SECURITY_H */
+diff --git a/security/lockdown/lockdown.c b/security/lockdown/lockdown.c
+index 8d46886..14a9cdff 100644
+--- a/security/lockdown/lockdown.c
++++ b/security/lockdown/lockdown.c
+@@ -72,6 +72,17 @@ static int lockdown_is_locked_down(enum lockdown_reason what)
+ 	return 0;
+ }
+ 
++/**
++ * security_lock_kernel_down() - Put the kernel into lock-down mode.
++ *
++ * @where: Where the lock-down is originating from (e.g. command line option)
++ * @level: The lock-down level (can only increase)
++ */
++int security_lock_kernel_down(const char *where, enum lockdown_reason level)
++{
++	return lock_kernel_down(where, level);
++}
++
+ static struct security_hook_list lockdown_hooks[] __ro_after_init = {
+ 	LSM_HOOK_INIT(locked_down, lockdown_is_locked_down),
+ };

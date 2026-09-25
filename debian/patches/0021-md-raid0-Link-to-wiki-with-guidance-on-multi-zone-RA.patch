@@ -1,0 +1,41 @@
+From: dann frazier <dann.frazier@canonical.com>
+Date: Wed, 18 Dec 2019 07:29:30 -0700
+Subject: UBUNTU: SAUCE: md/raid0: Link to wiki with guidance on multi-zone
+ RAID0 layout migration
+
+BugLink: https://bugs.launchpad.net/bugs/1850540
+
+Helping an administrator understand this issue and how to deal with it
+requires more text than achievable in a kernel error message. Let's
+clarify the issue in the Ubuntu wiki, and have the kernel emit a link
+to it.
+
+I've submitted a similar change upstream:
+  https://marc.info/?l=linux-raid&m=157360088014027&w=2
+Should it get merged, we should consider replacing this patch with that one.
+Otherwise, it is probably safe to drop this SAUCE patch after focal.
+
+Signed-off-by: dann frazier <dann.frazier@canonical.com>
+Acked-by: Stefan Bader <stefan.bader@canonical.com>
+Acked-by: Marcelo Henrique Cerri <marcelo.cerri@canonical.com>
+Signed-off-by: Seth Forshee <seth.forshee@canonical.com>
+(cherry picked from commit c3b7ec928ec3fbdec64308ee3e503e46f5a551e7
+from the Ubuntu 7.0 kernel)
+Signed-off-by: Thomas Lamprecht <t.lamprecht@proxmox.com>
+---
+ drivers/md/raid0.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/md/raid0.c b/drivers/md/raid0.c
+index 35e103f..a5a1a7a 100644
+--- a/drivers/md/raid0.c
++++ b/drivers/md/raid0.c
+@@ -271,6 +271,8 @@ static int create_strip_zones(struct mddev *mddev, struct r0conf **private_conf)
+ 		pr_err("md/raid0:%s: cannot assemble multi-zone RAID0 with default_layout setting\n",
+ 		       mdname(mddev));
+ 		pr_err("md/raid0: please set raid0.default_layout to 1 or 2\n");
++		pr_err("md/raid0: Read the following page for more information:\n");
++		pr_err("md/raid0: https://wiki.ubuntu.com/Kernel/Raid0LayoutMigration\n");
+ 		err = -EOPNOTSUPP;
+ 		goto abort;
+ 	}

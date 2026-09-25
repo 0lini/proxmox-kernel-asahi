@@ -8,3 +8,15 @@
 0008-kvm-xsave-set-mask-out-PKRU-bit-in-xfeatures-if-vCPU-has-.patch
 0009-allow-opt-in-to-allow-pass-through-on-broken-hardware.patch
 0010-modpost-do-not-emit-invalid-empty-extended-modversion-sec.patch
+0011-security-lockdown-expose-a-function-to-lock-the-kernel-do.patch
+0012-lockdown-efi-Add-an-EFI_SECURE_BOOT-flag-to-indicate.patch
+0013-lockdown-efi-Lock-down-the-kernel-if-booted-in-secur.patch
+0014-lockdown-arm64-Allow-locking-down-the-kernel-under-E.patch
+0015-lockdown-security-lockdown-Make-CONFIG_LOCK_DOWN_IN_.patch
+0016-security-perf-Allow-further-restriction-of-perf_even.patch
+0017-perf-core-Allow-CAP_PERFMON-for-paranoid-level-4.patch
+0018-add-a-sysctl-to-disable-unprivileged-user-namespace.patch
+0019-overlayfs-default-to-userxattr-when-mounted-from-non.patch
+0020-rbd-bump-RBD_MAX_PARENT_CHAIN_LEN-to-128.patch
+0021-md-raid0-Link-to-wiki-with-guidance-on-multi-zone-RA.patch
+0022-md-raid0-Use-kernel-specific-layout.patch
