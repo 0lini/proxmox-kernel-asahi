@@ -1,3 +1,13 @@
+proxmox-kernel-7.3 (7.3~rc5-1) trixie; urgency=medium
+
+  * update sources to Linux 7.3-rc5.
+
+  * apparmor: fix a kernel oops when a confined process writes to an
+    AF_UNIX socket whose peer is not known to AppArmor yet, for example
+    an explicitly connected datagram socket.
+
+ -- Proxmox Support Team <support@proxmox.com>  Tue, 29 Sep 2026 19:42:14 +0200
+
 proxmox-kernel-7.3 (7.3~rc4-1) trixie; urgency=medium
 
   * initial preview of the Proxmox 7.3 kernel series, based on the
