@@ -48,7 +48,7 @@ index e38d9e6..dddc82d 100644
  
  static inline struct user_namespace *get_user_ns(struct user_namespace *ns)
 diff --git a/kernel/fork.c b/kernel/fork.c
-index 5ef4133..d65ac7e 100644
+index 10f2d05..9de6fc4 100644
 --- a/kernel/fork.c
 +++ b/kernel/fork.c
 @@ -124,6 +124,11 @@
@@ -63,7 +63,7 @@ index 5ef4133..d65ac7e 100644
  
  #include <kunit/visibility.h>
  
-@@ -2032,6 +2037,10 @@ __latent_entropy struct task_struct *copy_process(
+@@ -2033,6 +2038,10 @@ __latent_entropy struct task_struct *copy_process(
  	if ((clone_flags & (CLONE_NEWUSER|CLONE_FS)) == (CLONE_NEWUSER|CLONE_FS))
  		return ERR_PTR(-EINVAL);
  
@@ -74,7 +74,7 @@ index 5ef4133..d65ac7e 100644
  	/*
  	 * Thread groups must share signals as well, and detached threads
  	 * can only be started up within the thread group.
-@@ -3273,6 +3282,12 @@ int ksys_unshare(unsigned long unshare_flags)
+@@ -3275,6 +3284,12 @@ int ksys_unshare(unsigned long unshare_flags)
  	VFS_WARN_ON_ONCE(unshare_flags & (CLONE_NEWNS | CLONE_FS) &&
  			 current->fs != current->real_fs);
  
