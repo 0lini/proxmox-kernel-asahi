@@ -472,17 +472,19 @@ $(PMX_BUILD)/abi-tmp-$(KVNAME)-$(DEB_BUILD_ARCH):
 	mkdir -p $(PMX_BUILD)
 	debian/scripts/abi-generate $(DIST)/$(HDR_DEB) $@ $(KVNAME) 1
 
+UPLOAD_DEBS = \
+	$(PMX_KERNEL_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	$(PMX_KERNEL_SERIES_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	$(PMX_HEADER_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	$(PMX_HEADER_SERIES_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	$(LINUX_TOOLS_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	$(LINUX_TOOLS_PKG)-dbgsym_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
+	$(PMX_KERNEL_SIGNING_TEMPLATE_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb
+
 .PHONY: upload
 upload: UPLOAD_DIST ?= $(DEB_DISTRIBUTION)
 upload: $(DIST)/$(CHANGES)
-	tar cf - -C $(DIST) $(PMX_KERNEL_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
-	    $(PMX_KERNEL_SERIES_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
-	    $(PMX_HEADER_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
-	    $(PMX_HEADER_SERIES_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
-	    $(LINUX_TOOLS_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
-	    $(LINUX_TOOLS_PKG)-dbgsym_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
-	    $(PMX_KERNEL_SIGNING_TEMPLATE_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb \
-	    | ssh -X repoman@repo.proxmox.com -- upload --product pve,pmg,pbs,pdm --dist $(UPLOAD_DIST) --arch $(DEB_BUILD_ARCH)
+	cd $(DIST) && tar cf - $(UPLOAD_DEBS) | ssh -X repoman@repo.proxmox.com -- upload --product pve,pmg,pbs,pdm --dist $(UPLOAD_DIST) --arch $(DEB_BUILD_ARCH)
 
 .PHONY: clean
 clean:
