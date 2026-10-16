@@ -19,10 +19,18 @@ Remotes usually configured in a working clone:
 - torvalds: git://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git
 - stable: git://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
 
-Each kernel series has one packaging branch, for example proxmox/7.3, into which the upstream
-release tags get merged. Its tree is never patched, so `git log -p -- debian/patches` shows the
-whole history of the downstream delta. Releases are tagged proxmox/<version>, with `~` mangled to
-`_`, for example proxmox/7.3_rc4-1.
+The Proxmox kernel repository holds:
+
+- one packaging branch per kernel series, proxmox/<major>.<minor>, for example proxmox/7.3
+- master and the stable branches linux-<major>.<minor>.y as unmodified mirrors of upstream, for
+  reference
+- the upstream release tags, like v7.2.10 or v7.3-rc5, which gbp needs to generate the orig tarball
+- release tags proxmox/<version>, created with `gbp tag`; as git does not allow `~` in ref names, it
+  gets mangled to `_`, for example proxmox/7.3_rc5-1
+
+Published branches and tags are never rewritten. The upstream release tags get merged into the
+packaging branch of their series, whose tree is never patched, so `git log -p -- debian/patches`
+shows the whole history of the downstream delta.
 
 ## Working on Patches
 
