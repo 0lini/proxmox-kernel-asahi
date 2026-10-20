@@ -38,10 +38,10 @@ Signed-off-by: Thomas Lamprecht <t.lamprecht@proxmox.com>
  3 files changed, 23 insertions(+)
 
 diff --git a/include/linux/perf_event.h b/include/linux/perf_event.h
-index 915c6fd..3729bed 100644
+index 2d5e768..bc97b51 100644
 --- a/include/linux/perf_event.h
 +++ b/include/linux/perf_event.h
-@@ -1767,6 +1767,12 @@ extern void perf_sample_event_took(u64 sample_len_ns);
+@@ -1768,6 +1768,12 @@ extern void perf_sample_event_took(u64 sample_len_ns);
  #define PERF_SECURITY_CPU		1
  #define PERF_SECURITY_KERNEL		2
  #define PERF_SECURITY_TRACEPOINT	3
@@ -55,7 +55,7 @@ index 915c6fd..3729bed 100644
  static inline int perf_is_paranoid(void)
  {
 diff --git a/kernel/events/core.c b/kernel/events/core.c
-index 634d2cc..4ecc3f9 100644
+index c4217c9..efbd9a1 100644
 --- a/kernel/events/core.c
 +++ b/kernel/events/core.c
 @@ -492,8 +492,13 @@ static __always_inline bool is_guest_mediated_pmu_loaded(void)
@@ -72,7 +72,7 @@ index 634d2cc..4ecc3f9 100644
  
  /* Minimum for 512 kiB + 1 user control page. 'free' kiB per user. */
  static int sysctl_perf_event_mlock __read_mostly = 512 + (PAGE_SIZE / 1024);
-@@ -13944,6 +13949,9 @@ SYSCALL_DEFINE5(perf_event_open,
+@@ -13898,6 +13903,9 @@ SYSCALL_DEFINE5(perf_event_open,
  	if (flags & ~PERF_FLAG_ALL)
  		return -EINVAL;
  

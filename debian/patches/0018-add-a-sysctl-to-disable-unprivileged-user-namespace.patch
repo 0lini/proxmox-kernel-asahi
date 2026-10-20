@@ -48,7 +48,7 @@ index e38d9e6..dddc82d 100644
  
  static inline struct user_namespace *get_user_ns(struct user_namespace *ns)
 diff --git a/kernel/fork.c b/kernel/fork.c
-index 10f2d05..9de6fc4 100644
+index 33760ec..105fca7 100644
 --- a/kernel/fork.c
 +++ b/kernel/fork.c
 @@ -124,6 +124,11 @@
@@ -63,7 +63,7 @@ index 10f2d05..9de6fc4 100644
  
  #include <kunit/visibility.h>
  
-@@ -2033,6 +2038,10 @@ __latent_entropy struct task_struct *copy_process(
+@@ -2041,6 +2046,10 @@ __latent_entropy struct task_struct *copy_process(
  	if ((clone_flags & (CLONE_NEWUSER|CLONE_FS)) == (CLONE_NEWUSER|CLONE_FS))
  		return ERR_PTR(-EINVAL);
  
@@ -74,7 +74,7 @@ index 10f2d05..9de6fc4 100644
  	/*
  	 * Thread groups must share signals as well, and detached threads
  	 * can only be started up within the thread group.
-@@ -3275,6 +3284,12 @@ int ksys_unshare(unsigned long unshare_flags)
+@@ -3285,6 +3294,12 @@ int ksys_unshare(unsigned long unshare_flags)
  	VFS_WARN_ON_ONCE(unshare_flags & (CLONE_NEWNS | CLONE_FS) &&
  			 current->fs != current->real_fs);
  
@@ -88,7 +88,7 @@ index 10f2d05..9de6fc4 100644
  	if (err)
  		goto bad_unshare_out;
 diff --git a/kernel/sysctl.c b/kernel/sysctl.c
-index f7b7598..2344b132 100644
+index 38597f2..f30680f 100644
 --- a/kernel/sysctl.c
 +++ b/kernel/sysctl.c
 @@ -16,6 +16,7 @@
