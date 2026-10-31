@@ -123,7 +123,8 @@ the export.
 ## Updating to a New Upstream Release
 
 Merge the upstream tag, rebase the patch queue onto it, refresh the config and bump the version,
-each in its own commit:
+each in its own commit. `make update TAG=v7.3.1` runs these steps up to the version bump; if one
+fails, continue from there by hand:
 
     gbp pq import --force           # sync the patch queue first
     gbp pq switch

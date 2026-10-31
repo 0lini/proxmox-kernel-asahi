@@ -5,7 +5,7 @@
 # kernel Makefile in a single sub-make, the same dispatch idiom kbuild
 # itself uses for its output directory wrappers.
 
-PMX_PACKAGING_TARGETS := deb dsc sbuild upload abiupdate updateconfig \
+PMX_PACKAGING_TARGETS := deb dsc sbuild upload abiupdate updateconfig update \
 	fwcheck abicheck
 
 pmx-goals := $(filter $(PMX_PACKAGING_TARGETS), $(MAKECMDGOALS))

@@ -449,6 +449,29 @@ updateconfig:
 	    { echo "pahole or the Rust toolchain are missing, install the build dependencies" >&2; false; }
 	cp .config debian/config/config-$(DEB_BUILD_ARCH)
 
+# update to an upstream release of this series, e.g. TAG=v7.3.2, following the steps in
+# debian/README.md; on failure, continue from the failed step by hand
+UPDATE_VER = $(subst -rc,~rc,$(TAG:v%=%))
+.PHONY: update
+update:
+	@test -n "$(TAG)" || { echo "usage: debian/rules update TAG=v<version>" >&2; false; }
+	git fetch stable tag $(TAG)
+	gbp pq import --force
+	gbp pq switch
+	git merge --signoff -m "update sources to $(TAG)" $(TAG)
+	gbp pq rebase
+	gbp pq export
+	git add debian/patches
+	git diff --cached --quiet || git commit -s -m "refresh patches for $(TAG)"
+	gbp pq switch
+	$(MAKE) -f debian/rules updateconfig
+	gbp pq switch
+	git diff --quiet debian/config || git commit -s -m "update config for $(TAG)" debian/config
+	DEBEMAIL="Proxmox Support Team <support@proxmox.com>" dch -v $(UPDATE_VER)-1 \
+	    -D $(DEB_DISTRIBUTION) --force-distribution "update sources to Linux $(TAG:v%=%)."
+	$(MAKE) -f debian/rules debian/control
+	git commit -s -m "bump version to $(UPDATE_VER)-1" debian/changelog debian/control
+
 # call after an ABI bump with the header deb built and available in
 # $(DIST)
 HDR_DEB = $(PMX_HEADER_PKG)_$(DEB_VERSION)_$(DEB_BUILD_ARCH).deb
