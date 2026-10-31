@@ -102,11 +102,12 @@ Modules are signed per build, so every released revision is a new ABI. To releas
 
 1. `DEBEMAIL="Proxmox Support Team <support@proxmox.com>" dch -v <upstream>-<revision>`, add the
    entries and set the distribution
-2. `debian/rules debian/control`, as the package names contain the ABI, and commit changelog and
-   control
+2. `debian/rules debian/control` to regenerate debian/control from debian/control.in, as the binary
+   package names contain the kernel release, and commit it with the changelog; dpkg reads the
+   committed file, so builds refuse to run if it is outdated
 3. `make deb`, then `debian/rules abiupdate` to commit the new ABI reference generated from the
    headers package in build-output/
-4. `gbp tag`
+4. `gbp tag`, then push the branch and the tag
 
 The ABI check compares Module.symvers against debian/abi/abi-prev-*. It only fails on changes within
 the same ABI, that is a rebuild without revision bump; symbols in debian/abi/abi-blacklist are
@@ -121,10 +122,13 @@ the export.
 
 ## Updating to a New Upstream Release
 
+Merge the upstream tag, rebase the patch queue onto it, refresh the config and bump the version,
+each in its own commit:
+
     gbp pq import --force           # sync the patch queue first
     gbp pq switch
     git fetch stable --tags
-    git merge -m "update sources to v7.3.1" v7.3.1
+    git merge --signoff -m "update sources to v7.3.1" v7.3.1
     gbp pq rebase                   # resolve conflicts with git
     gbp pq export
     git add debian/patches && git commit -s -m "refresh patches for v7.3.1"
@@ -132,11 +136,16 @@ the export.
     debian/rules updateconfig
     gbp pq switch
     git commit -s -m "update config for v7.3.1" debian/config
+    DEBEMAIL="Proxmox Support Team <support@proxmox.com>" \
+        dch -v 7.3.1-1 -D trixie --force-distribution "update sources to Linux 7.3.1."
+    debian/rules debian/control
+    git commit -s -m "bump version to 7.3.1-1" debian/changelog debian/control
+    make deb
 
 As the packaging tree is pristine, the merge only conflicts where upstream changes .gitignore. The
 config refresh runs on the patch-queue branch, as options added by carried patches only exist there,
-and only covers the architecture of the build host. Finish with the release steps above; only
-package builds need the version bump.
+and only covers the architecture of the build host. Finish with the ABI update and tag from the
+release steps above.
 
 ## New Kernel Series
 
