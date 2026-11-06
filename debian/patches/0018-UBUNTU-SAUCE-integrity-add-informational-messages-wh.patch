@@ -2,6 +2,9 @@ From: Dimitri John Ledkov <dimitri.ledkov@canonical.com>
 Date: Tue, 18 May 2021 10:56:42 +0100
 Subject: UBUNTU: SAUCE: integrity: add informational messages when revoking
  certs
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 8bit
 
 integrity_load_cert() prints messages of the source and cert details
 when adding certs as trusted. Mirror those messages in
