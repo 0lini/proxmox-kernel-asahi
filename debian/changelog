@@ -1,3 +1,11 @@
+proxmox-kernel-7.3 (7.3.3-1) trixie; urgency=medium
+
+  * update sources to Linux 7.3.3.
+  * zfs: drop the fix for stale page cache after receive or rollback again,
+    as it can deadlock receive and rollback into mounted datasets.
+
+ -- Proxmox Support Team <support@proxmox.com>  Fri, 06 Nov 2026 21:40:38 +0100
+
 proxmox-kernel-7.3 (7.3.1-1) trixie; urgency=medium
 
   * update sources to Linux 7.3.1.
