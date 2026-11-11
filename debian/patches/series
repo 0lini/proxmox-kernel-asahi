@@ -23,4 +23,3 @@
 0023-rbd-bump-RBD_MAX_PARENT_CHAIN_LEN-to-128.patch
 0024-md-raid0-Link-to-wiki-with-guidance-on-multi-zone-RA.patch
 0025-md-raid0-Use-kernel-specific-layout.patch
-0026-apparmor-fix-NULL-ctx-peer-derefs-in-unix-socket-ctx.patch
