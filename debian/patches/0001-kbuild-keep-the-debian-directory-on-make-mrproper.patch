@@ -13,7 +13,7 @@ Signed-off-by: Thomas Lamprecht <t.lamprecht@proxmox.com>
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/Makefile b/Makefile
-index a8f35bd..c5fcc19 100644
+index 05c5b68..d389537 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -1777,7 +1777,7 @@ CLEAN_FILES += vmlinux.symvers modules-only.symvers \

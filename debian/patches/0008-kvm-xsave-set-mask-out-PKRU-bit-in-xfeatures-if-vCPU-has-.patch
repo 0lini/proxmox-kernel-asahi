@@ -77,7 +77,7 @@ Signed-off-by: Thomas Lamprecht <t.lamprecht@proxmox.com>
  3 files changed, 21 insertions(+)
 
 diff --git a/arch/x86/kvm/cpuid.c b/arch/x86/kvm/cpuid.c
-index 851f151..3bd0a21 100644
+index b73ec77..30b6cc6 100644
 --- a/arch/x86/kvm/cpuid.c
 +++ b/arch/x86/kvm/cpuid.c
 @@ -278,6 +278,11 @@ static u64 cpuid_get_supported_xss(struct kvm_vcpu *vcpu)

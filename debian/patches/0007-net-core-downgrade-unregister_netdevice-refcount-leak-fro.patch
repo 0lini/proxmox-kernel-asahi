@@ -14,10 +14,10 @@ Signed-off-by: Thomas Lamprecht <t.lamprecht@proxmox.com>
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/net/core/dev.c b/net/core/dev.c
-index 3f39d95..e965b5a 100644
+index cc7b32a..75d7e4a 100644
 --- a/net/core/dev.c
 +++ b/net/core/dev.c
-@@ -11767,7 +11767,7 @@ static struct net_device *netdev_wait_allrefs_any(struct list_head *list)
+@@ -11775,7 +11775,7 @@ static struct net_device *netdev_wait_allrefs_any(struct list_head *list)
  		if (time_after(jiffies, warning_time +
  			       READ_ONCE(netdev_unregister_timeout_secs) * HZ)) {
  			list_for_each_entry(dev, list, todo_list) {
