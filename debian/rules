@@ -450,7 +450,8 @@ updateconfig:
 	cp .config debian/config/config-$(DEB_BUILD_ARCH)
 
 # update to an upstream release of this series, e.g. TAG=v7.3.2, following the steps in
-# debian/README.md; on failure, continue from the failed step by hand
+# debian/README.md; on failure, continue from the failed step by hand. The merge runs git's auto
+# maintenance in the foreground, as a detached one can lock HEAD while gbp switches branches.
 UPDATE_VER = $(subst -rc,~rc,$(TAG:v%=%))
 .PHONY: update
 update:
@@ -458,7 +459,7 @@ update:
 	git fetch stable tag $(TAG)
 	gbp pq import --force
 	gbp pq switch
-	git merge --signoff -m "update sources to $(TAG)" $(TAG)
+	git -c maintenance.autoDetach=false merge --signoff -m "update sources to $(TAG)" $(TAG)
 	gbp pq rebase
 	gbp pq export
 	git add debian/patches
