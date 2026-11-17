@@ -55,7 +55,7 @@ index 2d5e768..bc97b51 100644
  static inline int perf_is_paranoid(void)
  {
 diff --git a/kernel/events/core.c b/kernel/events/core.c
-index c4217c9..efbd9a1 100644
+index 9b90b68..4604a54 100644
 --- a/kernel/events/core.c
 +++ b/kernel/events/core.c
 @@ -492,8 +492,13 @@ static __always_inline bool is_guest_mediated_pmu_loaded(void)
@@ -72,7 +72,7 @@ index c4217c9..efbd9a1 100644
  
  /* Minimum for 512 kiB + 1 user control page. 'free' kiB per user. */
  static int sysctl_perf_event_mlock __read_mostly = 512 + (PAGE_SIZE / 1024);
-@@ -13898,6 +13903,9 @@ SYSCALL_DEFINE5(perf_event_open,
+@@ -13907,6 +13912,9 @@ SYSCALL_DEFINE5(perf_event_open,
  	if (flags & ~PERF_FLAG_ALL)
  		return -EINVAL;
  
