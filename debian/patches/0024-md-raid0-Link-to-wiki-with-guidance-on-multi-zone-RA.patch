@@ -27,10 +27,10 @@ Signed-off-by: Thomas Lamprecht <t.lamprecht@proxmox.com>
  1 file changed, 2 insertions(+)
 
 diff --git a/drivers/md/raid0.c b/drivers/md/raid0.c
-index 35e103f..a5a1a7a 100644
+index 453e8ab..5ddd99b 100644
 --- a/drivers/md/raid0.c
 +++ b/drivers/md/raid0.c
-@@ -271,6 +271,8 @@ static int create_strip_zones(struct mddev *mddev, struct r0conf **private_conf)
+@@ -277,6 +277,8 @@ static int create_strip_zones(struct mddev *mddev, struct r0conf **private_conf)
  		pr_err("md/raid0:%s: cannot assemble multi-zone RAID0 with default_layout setting\n",
  		       mdname(mddev));
  		pr_err("md/raid0: please set raid0.default_layout to 1 or 2\n");

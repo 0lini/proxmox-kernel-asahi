@@ -28,10 +28,10 @@ Signed-off-by: Thomas Lamprecht <t.lamprecht@proxmox.com>
  1 file changed, 6 insertions(+), 7 deletions(-)
 
 diff --git a/drivers/md/raid0.c b/drivers/md/raid0.c
-index a5a1a7a..8968aac 100644
+index 5ddd99b..7d50fff 100644
 --- a/drivers/md/raid0.c
 +++ b/drivers/md/raid0.c
-@@ -268,13 +268,12 @@ static int create_strip_zones(struct mddev *mddev, struct r0conf **private_conf)
+@@ -274,13 +274,12 @@ static int create_strip_zones(struct mddev *mddev, struct r0conf **private_conf)
  		   default_layout == RAID0_ALT_MULTIZONE_LAYOUT) {
  		conf->layout = default_layout;
  	} else {
