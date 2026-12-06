@@ -112,7 +112,7 @@ index 00000000..de0a371
 +	}
 +}
 diff --git a/include/linux/efi.h b/include/linux/efi.h
-index aa15ff8..c3dba38 100644
+index 7cfe85e..1e9bacd 100644
 --- a/include/linux/efi.h
 +++ b/include/linux/efi.h
 @@ -847,6 +847,14 @@ extern int __init parse_efi_signature_list(

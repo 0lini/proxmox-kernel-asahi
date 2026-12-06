@@ -113,7 +113,7 @@ index f01450b..87a547e 100644
  	fdt_pack(fdt);
  
 diff --git a/include/linux/efi.h b/include/linux/efi.h
-index c3dba38..f587c55 100644
+index 1e9bacd..3df1eb8 100644
 --- a/include/linux/efi.h
 +++ b/include/linux/efi.h
 @@ -856,6 +856,15 @@ enum efi_secureboot_mode {
