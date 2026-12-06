@@ -1,3 +1,9 @@
+proxmox-kernel-7.3 (7.3.8-1) trixie; urgency=medium
+
+  * update sources to Linux 7.3.8.
+
+ -- Proxmox Support Team <support@proxmox.com>  Sun, 06 Dec 2026 22:19:00 +0100
+
 proxmox-kernel-7.3 (7.3.7-1) trixie; urgency=medium
 
   * update sources to Linux 7.3.7.
