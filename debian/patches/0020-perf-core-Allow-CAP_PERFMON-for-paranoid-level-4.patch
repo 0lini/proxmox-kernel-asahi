@@ -34,10 +34,10 @@ Signed-off-by: Thomas Lamprecht <t.lamprecht@proxmox.com>
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/kernel/events/core.c b/kernel/events/core.c
-index 28408cf..a6e8acb 100644
+index 1a54758..b0dec96 100644
 --- a/kernel/events/core.c
 +++ b/kernel/events/core.c
-@@ -14087,7 +14087,7 @@ SYSCALL_DEFINE5(perf_event_open,
+@@ -14143,7 +14143,7 @@ SYSCALL_DEFINE5(perf_event_open,
  	if (flags & ~PERF_FLAG_ALL)
  		return -EINVAL;
  

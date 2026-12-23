@@ -13,10 +13,10 @@ Signed-off-by: Thomas Lamprecht <t.lamprecht@proxmox.com>
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/Makefile b/Makefile
-index 28af20d..e8fa910 100644
+index 182a83f..468b796 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -1778,7 +1778,7 @@ CLEAN_FILES += vmlinux.symvers modules-only.symvers \
+@@ -1781,7 +1781,7 @@ CLEAN_FILES += vmlinux.symvers modules-only.symvers \
  # Directories & files removed with 'make mrproper'
  MRPROPER_FILES += include/config include/generated          \
  		  arch/$(SRCARCH)/include/generated .objdiff \

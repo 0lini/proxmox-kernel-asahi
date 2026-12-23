@@ -54,7 +54,7 @@ Signed-off-by: Thomas Lamprecht <t.lamprecht@proxmox.com>
  2 files changed, 111 insertions(+)
 
 diff --git a/Documentation/admin-guide/kernel-parameters.txt b/Documentation/admin-guide/kernel-parameters.txt
-index b92d84e..bb1b393 100644
+index 6a72d63..6e5a571 100644
 --- a/Documentation/admin-guide/kernel-parameters.txt
 +++ b/Documentation/admin-guide/kernel-parameters.txt
 @@ -5095,6 +5095,15 @@ Kernel parameters
@@ -74,7 +74,7 @@ index b92d84e..bb1b393 100644
  				Safety option to keep boot IRQs enabled. This
  				should never be necessary.
 diff --git a/drivers/pci/quirks.c b/drivers/pci/quirks.c
-index 50fcb66..1676eb9 100644
+index 96552a5..0e0e34c 100644
 --- a/drivers/pci/quirks.c
 +++ b/drivers/pci/quirks.c
 @@ -295,6 +295,106 @@ static int __init pci_apply_final_quirks(void)

@@ -48,7 +48,7 @@ index e38d9e6..dddc82d 100644
  
  static inline struct user_namespace *get_user_ns(struct user_namespace *ns)
 diff --git a/kernel/fork.c b/kernel/fork.c
-index b203255..34802a0 100644
+index d19fa2a..3a83a22 100644
 --- a/kernel/fork.c
 +++ b/kernel/fork.c
 @@ -124,6 +124,11 @@
@@ -74,7 +74,7 @@ index b203255..34802a0 100644
  	/*
  	 * Thread groups must share signals as well, and detached threads
  	 * can only be started up within the thread group.
-@@ -3310,6 +3319,12 @@ int ksys_unshare(unsigned long unshare_flags)
+@@ -3312,6 +3321,12 @@ int ksys_unshare(unsigned long unshare_flags)
  	VFS_WARN_ON_ONCE(unshare_flags & (CLONE_NEWNS | CLONE_FS) &&
  			 current->fs != current->real_fs);
  
