@@ -1,3 +1,10 @@
+proxmox-kernel-7.3 (7.3.11-1asahi1) trixie; urgency=medium
+
+  * add Apple Silicon (Asahi Linux asahi-7.3.10-1) patches, 16K pages
+    and Apple device trees.
+
+ -- pve-asahi builder <pve-asahi@localhost>  Fri, 25 Dec 2026 22:10:37 +0000
+
 proxmox-kernel-7.3 (7.3.11-1) trixie; urgency=medium
 
   * update sources to Linux 7.3.11.
