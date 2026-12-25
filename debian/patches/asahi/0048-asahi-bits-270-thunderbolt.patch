@@ -1,0 +1,2575 @@
+From: Janne Grunau <j@jannau.net>
+Date: Sun, 20 Dec 2026 17:31:44 +0100
+Subject: asahi: bits/270-thunderbolt
+
+Squashed topic branch 'bits/270-thunderbolt' from asahi-7.3.10-1
+(merge commit 33c2717e3e77880ee277b0702e0f53a888021f6e).
+---
+ .../devicetree/bindings/arm/apple/apple,pmgr.yaml  |   12 +
+ .../bindings/reset/apple,t8103-cio-reset.yaml      |   61 ++
+ .../devicetree/bindings/usb/usb-switch.yaml        |    6 +
+ MAINTAINERS                                        |    3 +
+ drivers/reset/Kconfig                              |   10 +
+ drivers/reset/Makefile                             |    1 +
+ drivers/reset/reset-apple-cio.c                    |  200 ++++
+ drivers/thunderbolt/Kconfig                        |   13 +
+ drivers/thunderbolt/Makefile                       |    3 +
+ drivers/thunderbolt/apple.c                        | 1028 ++++++++++++++++++++
+ drivers/thunderbolt/cap.c                          |    2 +
+ drivers/thunderbolt/ctl.c                          |    2 +
+ drivers/thunderbolt/domain.c                       |   28 +-
+ drivers/thunderbolt/eeprom.c                       |   32 +-
+ drivers/thunderbolt/nhi.c                          |  158 ++-
+ drivers/thunderbolt/nhi.h                          |   53 +-
+ drivers/thunderbolt/nhi_regs.h                     |    4 +
+ drivers/thunderbolt/pci.c                          |   23 +
+ drivers/thunderbolt/switch.c                       |   19 +-
+ drivers/thunderbolt/tb.c                           |   30 +-
+ drivers/thunderbolt/tb.h                           |    5 +
+ drivers/thunderbolt/test.c                         |   24 +-
+ drivers/thunderbolt/tunnel.c                       |   71 +-
+ drivers/thunderbolt/tunnel.h                       |   10 +-
+ include/linux/thunderbolt.h                        |    3 +
+ 25 files changed, 1696 insertions(+), 105 deletions(-)
+ create mode 100644 Documentation/devicetree/bindings/reset/apple,t8103-cio-reset.yaml
+ create mode 100644 drivers/reset/reset-apple-cio.c
+ create mode 100644 drivers/thunderbolt/apple.c
+
+diff --git a/Documentation/devicetree/bindings/arm/apple/apple,pmgr.yaml b/Documentation/devicetree/bindings/arm/apple/apple,pmgr.yaml
+index 015a5b6834..5d9f55c 100644
+--- a/Documentation/devicetree/bindings/arm/apple/apple,pmgr.yaml
++++ b/Documentation/devicetree/bindings/arm/apple/apple,pmgr.yaml
+@@ -65,6 +65,12 @@ patternProperties:
+     type: object
+     $ref: /schemas/power/apple,pmgr-pwrstate.yaml#
+ 
++  "reset-controller@[0-9a-f]+$":
++    description:
++      Reset controller for the CIO (USB4/Thunderbolt) blocks
++    type: object
++    $ref: /schemas/reset/apple,t8103-cio-reset.yaml#
++
+ required:
+   - compatible
+   - reg
+@@ -109,6 +115,12 @@ examples:
+                 label = "uart0";
+                 power-domains = <&ps_uart_p>;
+             };
++
++            reset-controller@13034 {
++                compatible = "apple,t6000-cio-reset";
++                reg = <0x13034 0x4>;
++                #reset-cells = <1>;
++            };
+         };
+ 
+         power-management@23d280000 {
+diff --git a/Documentation/devicetree/bindings/reset/apple,t8103-cio-reset.yaml b/Documentation/devicetree/bindings/reset/apple,t8103-cio-reset.yaml
+new file mode 100644
+index 0000000..6f60266
+--- /dev/null
++++ b/Documentation/devicetree/bindings/reset/apple,t8103-cio-reset.yaml
+@@ -0,0 +1,61 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/reset/apple,t8103-cio-reset.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Apple SoC CIO (USB4/Thunderbolt) block reset controller
++
++maintainers:
++  - Sven Peter <sven@kernel.org>
++
++description: |
++  The CIO (Converged I/O) blocks on Apple Silicon SoCs have a reset
++  inside the power manager (PMGR) that has to be deasserted before
++  their co-processor can be booted. On t8103 each port comes with a
++  dedicated register page, represented as a standalone node. On t600x a
++  single register shared by all ports of a die with one request bit per
++  port is used instead. Since this register is located in the middle of
++  the PMGR MMIO region it is represented as a sub-node of the PMGR
++  syscon with reg used as an offset into it.
++
++  In both cases the reset id is the CIO port index on the die.
++
++properties:
++  compatible:
++    oneOf:
++      - enum:
++          - apple,t8103-cio-reset
++          - apple,t6000-cio-reset
++      - items:
++          - const: apple,t8112-cio-reset
++          - const: apple,t8103-cio-reset
++      - items:
++          - const: apple,t6020-cio-reset
++          - const: apple,t6000-cio-reset
++
++  reg:
++    maxItems: 1
++
++  '#reset-cells':
++    const: 1
++
++required:
++  - compatible
++  - reg
++  - '#reset-cells'
++
++additionalProperties: false
++
++examples:
++  - |
++    soc {
++        #address-cells = <2>;
++        #size-cells = <2>;
++
++        reset-controller@23b784000 {
++            compatible = "apple,t8103-cio-reset";
++            reg = <0x2 0x3b784000 0x0 0x8000>;
++            #reset-cells = <1>;
++        };
++    };
+diff --git a/Documentation/devicetree/bindings/usb/usb-switch.yaml b/Documentation/devicetree/bindings/usb/usb-switch.yaml
+index f7773149..5d125fb 100644
+--- a/Documentation/devicetree/bindings/usb/usb-switch.yaml
++++ b/Documentation/devicetree/bindings/usb/usb-switch.yaml
+@@ -25,4 +25,10 @@ properties:
+     description: Possible handler of SuperSpeed signals retiming
+     type: boolean
+ 
++  thunderbolt-switch:
++    description:
++      Possible handler of USB4/Thunderbolt host router activation and cable
++      information updates
++    type: boolean
++
+ additionalProperties: true
+diff --git a/MAINTAINERS b/MAINTAINERS
+index 2ef42ba..6f404754 100644
+--- a/MAINTAINERS
++++ b/MAINTAINERS
+@@ -2664,6 +2664,7 @@ F:	Documentation/devicetree/bindings/pinctrl/apple,pinctrl.yaml
+ F:	Documentation/devicetree/bindings/power/apple*
+ F:	Documentation/devicetree/bindings/power/reset/apple,smc-reboot.yaml
+ F:	Documentation/devicetree/bindings/pwm/apple,s5l-fpwm.yaml
++F:	Documentation/devicetree/bindings/reset/apple,t8103-cio-reset.yaml
+ F:	Documentation/devicetree/bindings/rtc/apple,smc-rtc.yaml
+ F:	Documentation/devicetree/bindings/soc/apple/apple,t6000-pmgr-misc.yaml
+ F:	Documentation/devicetree/bindings/spi/apple,spi.yaml
+@@ -2696,10 +2697,12 @@ F:	drivers/pinctrl/pinctrl-apple-gpio.c
+ F:	drivers/power/reset/macsmc-reboot.c
+ F:	drivers/power/supply/macsmc-power.c
+ F:	drivers/pwm/pwm-apple.c
++F:	drivers/reset/reset-apple-cio.c
+ F:	drivers/rtc/rtc-macsmc.c
+ F:	drivers/soc/apple/*
+ F:	drivers/spi/spi-apple.c
+ F:	drivers/spmi/spmi-apple-controller.c
++F:	drivers/thunderbolt/apple.c
+ F:	drivers/usb/dwc3/dwc3-apple.c
+ F:	drivers/usb/typec/tipd/spmi.c
+ F:	drivers/video/backlight/apple_dwi_bl.c
+diff --git a/drivers/reset/Kconfig b/drivers/reset/Kconfig
+index 3168ab1..2111d79 100644
+--- a/drivers/reset/Kconfig
++++ b/drivers/reset/Kconfig
+@@ -22,6 +22,16 @@ config RESET_A10SR
+ 	  This option enables support for the external reset functions for
+ 	  peripheral PHYs on the Altera Arria10 System Resource Chip.
+ 
++config RESET_APPLE_CIO
++	tristate "Apple SoC CIO block reset driver"
++	depends on ARCH_APPLE || COMPILE_TEST
++	select MFD_SYSCON
++	help
++	  This enables the reset driver for the CIO (USB4/Thunderbolt) blocks
++	  found on Apple Silicon SoCs. It is required to start the blocks
++	  before the USB4/Thunderbolt host routers inside them can be brought
++	  up by the thunderbolt driver.
++
+ config RESET_ASPEED
+ 	tristate "ASPEED Reset Driver"
+ 	depends on ARCH_ASPEED || COMPILE_TEST
+diff --git a/drivers/reset/Makefile b/drivers/reset/Makefile
+index 45ad170..eb2b9d5 100644
+--- a/drivers/reset/Makefile
++++ b/drivers/reset/Makefile
+@@ -7,6 +7,7 @@ obj-y += starfive/
+ obj-y += sti/
+ obj-y += tegra/
+ obj-$(CONFIG_RESET_A10SR) += reset-a10sr.o
++obj-$(CONFIG_RESET_APPLE_CIO) += reset-apple-cio.o
+ obj-$(CONFIG_RESET_ASPEED) += reset-aspeed.o
+ obj-$(CONFIG_RESET_ATH79) += reset-ath79.o
+ obj-$(CONFIG_RESET_AXS10X) += reset-axs10x.o
+diff --git a/drivers/reset/reset-apple-cio.c b/drivers/reset/reset-apple-cio.c
+new file mode 100644
+index 0000000..5727c60
+--- /dev/null
++++ b/drivers/reset/reset-apple-cio.c
+@@ -0,0 +1,200 @@
++// SPDX-License-Identifier: GPL-2.0-only OR MIT
++/*
++ * Apple SoC CIO (USB4/Thunderbolt) block reset driver
++ *
++ * Copyright The Asahi Linux Contributors
++ *
++ * The CIO blocks have a reset inside the power manager (PMGR) that
++ * has to be deasserted before their co-processor can be booted. On
++ * t8103 each port comes with a dedicated register page while t600x
++ * uses a single register shared by all ports of a die inside the PMGR
++ * MMIO region.
++ */
++
++#include <linux/bits.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/reset-controller.h>
++
++#define APPLE_CIO_RESET_POLL_US 100
++#define APPLE_CIO_RESET_TIMEOUT_US 100000
++
++#define T8103_CIO_CTRL_STRIDE 0x4000
++#define T8103_CIO_CTRL_INIT_REQ BIT(0)
++#define T8103_CIO_CTRL_INIT_DONE BIT(2)
++
++#define T6000_CIO_CTRL_INIT_REQ(port) BIT(port)
++#define T6000_CIO_CTRL_INIT_BUSY(port) BIT(16 + (port))
++
++struct apple_cio_reset;
++
++struct apple_cio_reset_variant {
++	unsigned int nr_resets;
++	bool pmgr_child;
++	int (*deassert)(struct apple_cio_reset *priv, unsigned long id);
++};
++
++struct apple_cio_reset {
++	struct reset_controller_dev rcdev;
++	const struct apple_cio_reset_variant *variant;
++	struct regmap *regmap;
++	u32 offset;
++	struct mutex lock; /* serializes access to the shared t600x register */
++};
++
++static int t8103_cio_deassert(struct apple_cio_reset *priv, unsigned long id)
++{
++	u32 offset = priv->offset + id * T8103_CIO_CTRL_STRIDE;
++	u32 val;
++	int ret;
++
++	/*
++	 * After writing BIT(0) the reset is deasserted and the CIO block comes up.
++	 * Once the sequence is done BIT(0) is cleared automatically and then BIT(2)
++	 * is set. There's no way to assert the reset again other than cutting the power
++	 * to the entire CIO block. Writing the bit again has no effect.
++	 */
++	ret = regmap_write(priv->regmap, offset, T8103_CIO_CTRL_INIT_REQ);
++	if (ret)
++		return ret;
++
++	return regmap_read_poll_timeout(priv->regmap, offset, val,
++					val == T8103_CIO_CTRL_INIT_DONE,
++					APPLE_CIO_RESET_POLL_US,
++					APPLE_CIO_RESET_TIMEOUT_US);
++}
++
++static int t6000_cio_deassert(struct apple_cio_reset *priv, unsigned long id)
++{
++	u32 val;
++	int ret;
++
++	/*
++	 * Note that even the mutex is likely paranoid and not actually required
++	 * here: The way this controller works is that setting bit N immediately
++	 * results in bit 16+n being set. Once the reset is fully released both
++	 * bits are cleared again but macOS specifically waits for the upper one
++	 * to clear before continuing.
++	 * Manually clearing bits is ignored and has no effect, the only way to
++	 * put the block into reset again is shut down its power domains.
++	 * Thus, there's no need to either RMW here or wait before polling.
++	 */
++	guard(mutex)(&priv->lock);
++
++	ret = regmap_write(priv->regmap, priv->offset, T6000_CIO_CTRL_INIT_REQ(id));
++	if (ret)
++		return ret;
++
++	return regmap_read_poll_timeout(priv->regmap, priv->offset, val,
++					!(val & T6000_CIO_CTRL_INIT_BUSY(id)),
++					APPLE_CIO_RESET_POLL_US,
++					APPLE_CIO_RESET_TIMEOUT_US);
++}
++
++static const struct apple_cio_reset_variant apple_t8103_cio_reset = {
++	.nr_resets = 2,
++	.deassert = t8103_cio_deassert,
++};
++
++static const struct apple_cio_reset_variant apple_t6000_cio_reset = {
++	.nr_resets = 4,
++	.pmgr_child = true,
++	.deassert = t6000_cio_deassert,
++};
++
++static int apple_cio_reset_deassert(struct reset_controller_dev *rcdev, unsigned long id)
++{
++	struct apple_cio_reset *priv =
++		container_of(rcdev, struct apple_cio_reset, rcdev);
++
++	return priv->variant->deassert(priv, id);
++}
++
++static const struct reset_control_ops apple_cio_reset_ops = {
++	.deassert = apple_cio_reset_deassert,
++};
++
++static const struct regmap_config apple_cio_reset_regmap_config = {
++	.reg_bits = 32,
++	.reg_stride = 4,
++	.val_bits = 32,
++};
++
++static int apple_cio_reset_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct apple_cio_reset *priv;
++	int ret;
++
++	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++
++	priv->variant = of_device_get_match_data(dev);
++	if (!priv->variant)
++		return -ENODEV;
++
++	ret = devm_mutex_init(dev, &priv->lock);
++	if (ret)
++		return ret;
++
++	if (priv->variant->pmgr_child) {
++		priv->regmap = syscon_node_to_regmap(dev->of_node->parent);
++		if (IS_ERR(priv->regmap))
++			return dev_err_probe(dev, PTR_ERR(priv->regmap),
++					     "Failed to get parent regmap\n");
++
++		ret = of_property_read_u32(dev->of_node, "reg", &priv->offset);
++		if (ret)
++			return dev_err_probe(dev, ret, "Failed to read reg offset\n");
++	} else {
++		void __iomem *base;
++
++		base = devm_platform_ioremap_resource(pdev, 0);
++		if (IS_ERR(base))
++			return PTR_ERR(base);
++
++		priv->regmap = devm_regmap_init_mmio(dev, base,
++						     &apple_cio_reset_regmap_config);
++		if (IS_ERR(priv->regmap))
++			return dev_err_probe(dev, PTR_ERR(priv->regmap),
++					     "Failed to init MMIO regmap\n");
++	}
++
++	priv->rcdev.owner = THIS_MODULE;
++	priv->rcdev.ops = &apple_cio_reset_ops;
++	priv->rcdev.of_node = dev->of_node;
++	priv->rcdev.nr_resets = priv->variant->nr_resets;
++
++	return devm_reset_controller_register(dev, &priv->rcdev);
++}
++
++static const struct of_device_id apple_cio_reset_match[] = {
++	{
++		.compatible = "apple,t8103-cio-reset",
++		.data = &apple_t8103_cio_reset,
++	},
++	{
++		.compatible = "apple,t6000-cio-reset",
++		.data = &apple_t6000_cio_reset,
++	},
++	{},
++};
++MODULE_DEVICE_TABLE(of, apple_cio_reset_match);
++
++static struct platform_driver apple_cio_reset_driver = {
++	.driver = {
++		.name = "apple-cio-reset",
++		.of_match_table = apple_cio_reset_match,
++	},
++	.probe = apple_cio_reset_probe,
++};
++module_platform_driver(apple_cio_reset_driver);
++
++MODULE_AUTHOR("Sven Peter <sven@kernel.org>");
++MODULE_DESCRIPTION("Apple SoC CIO block reset driver");
++MODULE_LICENSE("Dual MIT/GPL");
+diff --git a/drivers/thunderbolt/Kconfig b/drivers/thunderbolt/Kconfig
+index 294b322..d9fbe3a 100644
+--- a/drivers/thunderbolt/Kconfig
++++ b/drivers/thunderbolt/Kconfig
+@@ -75,4 +75,17 @@ config USB4_STREAM
+ 	  To compile this driver a module, choose M here. The module will be
+ 	  called thunderbolt_stream.
+ 
++config USB4_APPLE_SOC
++	tristate "Apple Silicon USB4/Thunderbolt Support"
++	depends on ARCH_APPLE || COMPILE_TEST
++	depends on OF && APPLE_RTKIT
++	depends on TYPEC
++	select APPLE_TUNABLE
++	help
++	  Say Y here to add support for the USB4 and Thunderbolt host
++	  routers found on Apple Silicon machines starting with the M1.
++
++	  To compile the driver as a module, choose M here. The module
++	  will be called thunderbolt_apple.
++
+ endif # USB4
+diff --git a/drivers/thunderbolt/Makefile b/drivers/thunderbolt/Makefile
+index beb054c..edcfe58 100644
+--- a/drivers/thunderbolt/Makefile
++++ b/drivers/thunderbolt/Makefile
+@@ -16,3 +16,6 @@ obj-$(CONFIG_USB4_DMA_TEST) += thunderbolt_dma_test.o
+ 
+ thunderbolt_stream-${CONFIG_USB4_STREAM} += stream.o
+ obj-$(CONFIG_USB4_STREAM) += thunderbolt_stream.o
++
++obj-$(CONFIG_USB4_APPLE_SOC) += thunderbolt_apple.o
++thunderbolt_apple-y := apple.o
+diff --git a/drivers/thunderbolt/apple.c b/drivers/thunderbolt/apple.c
+new file mode 100644
+index 0000000..f439953
+--- /dev/null
++++ b/drivers/thunderbolt/apple.c
+@@ -0,0 +1,1028 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Apple Silicon USB4 and Thunderbolt driver
++ * Copyright (c) Sven Peter <sven@kernel.org>
++ *
++ * This driver implements the Host Router / ACIO coprocessor as well as the
++ * Native Host Interface (NHI) as shown in the diagram below.
++ * The ACIO is a Cortex-M3 coprocessor which handles the Thunderbolt
++ * protocol and exposes its own hardware blocks like the USB4 Native Host
++ * Interface (NHI) and its IOMMU to the main SoC bus. The entire block
++ * can only be brought up after the unified Type-C PHY has been initialized
++ * to Thunderbolt or USB4 mode and needs an out-of-band notification from
++ * the Type-C PD driver.
++ *
++ * +--------------------+
++ * |                    |  +--------------------------------------------+
++ * | Display Controller |  | Host Router / ACIO                         |
++ * |       dcpext0      |  |             +----------------+             |
++ * |                    |  |             |     Native     |             |
++ * +--------+-----------+  |             |      Host      |             |
++ *          |              |             |    Interface   |             |
++ *          |              +---------+   +----------------+   +---------+     +--------+
++ *          |   +--------->| DP IN   |                        | PCIE DN |<--->| APCIEC |
++ *          v   |          | Adapter |   +----------------+   | Adapter |     +--------+
++ *    +---------+-+        +---------+   |                |   +---------+
++ *    | Display   |        |             |  IOMMU / DART  |             |
++ *    | Crossbar  |        |             |                |   +---------+     +------+
++ *    +---------+-+        +---------+   +----------------+   | USB3    |<--->| DWC3 |
++ *          ^   |          | DP IN   |                        | Adapter |     +------+
++ *          |   +--------->| Adapter |                        +---------+
++ *          |              +---------+                                  |
++ *          |              |                                            |
++ *          |              |                 +----------+               |
++ * +--------+-----------+  |                 | Type C   |               |
++ * |                    |  |                 | Adapter  |               |
++ * | Display Controller |  +-----------------+----------+---------------+
++ * |       dcpext1      |                     ^       ^
++ * |                    |                     |       |
++ * +--------------------+                     |       |
++ *                                            v       |
++ *                                 +--------------+   | SBRX/TX
++ *                                 | Apple Type-C |   |
++ *                                 |    PHY       |   |
++ *                                 +--------------+   |
++ *                                       ^            |
++ *                                       |            v
++ *                                       |     +---------+
++ *                                       +---->| Type C  |
++ *                                     SSRX/TX | Port    |
++ *                                             +---------+
++ *
++ * ACIO and ATCPHY have strict ordering requirements. When a USB4/Thunderbolt
++ * connection is requested after a device has been connected the Type-C PD
++ * driver performs the following sequence:
++ *
++ * 1) Configure the PHY for the negotiated mode and orientation through
++ *    typec_mux_set()
++ * 2) Pass the cable details to this driver through typec_thunderbolt_switch_set()
++ * 3) Power up ACIO, boot its RTKit co-processor and apply the tunables
++ * 4) Probe the DART and NHI children now that their MMIO is accessible from
++ *    the main SoC bus
++ * 5) Register the USB4 domain and write the cable details to the host router
++ *    which brings up the link and starts discovery
++ *
++ * The reverse order is required when the cable is disconnected then:
++ *
++ * 1) typec_thunderbolt_switch_set() removes the USB4 domain and the ACIO
++ *    children, shuts down the co-processor and powers everything off.
++ * 2) typec_mux_set() puts the PHY into safe mode and powers it off.
++ *
++ * ACIO must not be started before the PHY is configured and the PHY must
++ * remain active until ACIO has been powered down again. The child devices
++ * cannot  remain populated while ACIO is powered off because they are part
++ * of the ACIO block and only exposed to the main SoC bus and will SError
++ * once ACIO is off.
++ * Violating this ordering can panic the kernel with an async SError at best
++ * and trigger some internal watchdog that will reset the entire SoC at worst.
++ */
++
++#include <linux/bitfield.h>
++#include <linux/completion.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++#include <linux/pm_domain.h>
++#include <linux/reset.h>
++#include <linux/soc/apple/rtkit.h>
++#include <linux/soc/apple/tunable.h>
++#include <linux/spinlock.h>
++#include <linux/types.h>
++#include <linux/usb/pd.h>
++#include <linux/usb/typec_mux.h>
++#include <linux/usb/typec_tbt.h>
++
++#include "nhi.h"
++#include "tb.h"
++
++#define APPLE_CIO_M3_CTRL 0x0c
++#define APPLE_CIO_M3_CTRL_START BIT(1)
++#define APPLE_CIO_M3_STAT 0xa8
++#define APPLE_CIO_M3_STAT_STATE GENMASK(30, 24)
++
++#define APPLE_CIO_NHI_HOP_COUNT 0x0
++#define APPLE_CIO_NHI_HOP_COUNT_MASK GENMASK(9, 0)
++
++#define APPLE_CIO_NHI_TXRING_DESC_BASE 0x10000
++#define APPLE_CIO_NHI_RXRING_DESC_BASE 0x80000
++#define APPLE_CIO_NHI_RING_STRIDE 0x4000
++
++#define APPLE_CIO_NHI_PDF_STRIDE 0x4000
++
++#define APPLE_CIO_NHI_IRQ_STATUS 0xd0000
++#define APPLE_CIO_NHI_IRQ_ENABLE 0xd0010
++#define APPLE_CIO_NHI_IRQ_THROTTLE 0xd004c
++#define APPLE_CIO_NHI_IRQ_THROTTLE_INTERVAL_MASK GENMASK(15, 0)
++#define APPLE_CIO_NHI_IRQ_THROTTLE_GRANULARITY_NSEC 256
++
++#define APPLE_CIO_SRAM_IOVA_BASE 0x10000000
++
++#define APPLE_CIO_NHI_BOOT_TIMEOUT_MS 10000
++
++/*
++ * The Apple vendor-specific extended capability contains a cable-information
++ * word which has to be programmed from the USB4/Thunderbolt details reported
++ * out-of-band by the Type-C PD controller. It must be programmed into the
++ * host router before link discovery starts.
++ */
++#define TB_VSE_CAP_APPLE 0x00
++#define TB_VSE_CAP_APPLE_CABLE_INFO 0x01
++#define TB_VSE_CAP_APPLE_CABLE_INFO_PRESENT BIT(0)
++#define TB_VSE_CAP_APPLE_CABLE_INFO_ORIENTATION_REVERSE BIT(1)
++#define TB_VSE_CAP_APPLE_CABLE_INFO_ACTIVE_CABLE BIT(2)
++#define TB_VSE_CAP_APPLE_CABLE_INFO_BIDIR_LSRX BIT(3)
++#define TB_VSE_CAP_APPLE_CABLE_INFO_20_GBPS BIT(4)
++#define TB_VSE_CAP_APPLE_CABLE_INFO_LEGACY_ADAPTER BIT(9)
++#define TB_VSE_CAP_APPLE_CABLE_INFO_TBT2_3 BIT(10)
++
++/**
++ * struct apple_cio - Apple Converged I/O host router complex
++ * @dev: ACIO device
++ * @np: ACIO device tree node
++ * @rtk: RTKit instance for the ACIO co-processor
++ * @rc_base: ACIO root controller registers
++ * @rc_res: ACIO root controller MMIO resource
++ * @rc_tunable: Tunable sequence for the ACIO root controller
++ * @sram_res: ACIO co-processor SRAM resource
++ * @sram_base: ACIO co-processor SRAM
++ * @reset: ACIO reset controller
++ * @pd_list: Power domains used by the ACIO complex
++ * @lock: Serializes cable transitions and ACIO power changes
++ * @current_cable_info: Cable information currently programmed into ACIO
++ * @target_cable_info: Cable information requested by the Type-C PD driver
++ * @nhi_boot_completion: Signals completion of the NHI bringup
++ * @nhi_boot_status: Status returned by the NHI bringup
++ * @tbt_switch: USB4/Thunderbolt switch triggered by the Type-C PD driver
++ */
++struct apple_cio {
++	struct device *dev;
++	struct device_node *np;
++	struct apple_rtkit *rtk;
++
++	void __iomem *rc_base;
++	struct resource *rc_res;
++	struct apple_tunable *rc_tunable;
++
++	struct resource *sram_res;
++	void __iomem *sram_base;
++
++	struct reset_control *reset;
++
++	struct dev_pm_domain_list *pd_list;
++
++	struct mutex lock;
++
++	u32 current_cable_info;
++	u32 target_cable_info;
++	struct completion nhi_boot_completion;
++	int nhi_boot_status;
++
++	struct typec_thunderbolt_switch_dev *tbt_switch;
++};
++
++/**
++ * struct apple_nhi - Apple Native Host Interface
++ * @dev: NHI device
++ * @pdev: NHI platform device
++ * @np: NHI device tree node
++ * @acio: Parent ACIO complex
++ * @tb: USB4 domain and software connection manager
++ * @nhi: NHI struct
++ * @nhi_base: NHI registers
++ * @pdf_base: PDF (Protocol Defined Field) configuration registers
++ * @tx_irqs: Transmit ring interrupts indexed by HopID
++ * @rx_irqs: Receive ring interrupts indexed by HopID
++ * @tx_irq_names: Names of the transmit ring interrupts
++ * @rx_irq_names: Names of the receive ring interrupts
++ * @n_rings: Number of rings in each direction
++ */
++struct apple_nhi {
++	struct device *dev;
++	struct platform_device *pdev;
++	struct device_node *np;
++
++	struct apple_cio *acio;
++
++	struct tb *tb;
++	struct tb_nhi nhi;
++
++	void __iomem *nhi_base;
++	void __iomem *pdf_base;
++
++	int *tx_irqs;
++	int *rx_irqs;
++	const char **tx_irq_names;
++	const char **rx_irq_names;
++	size_t n_rings;
++};
++
++#define nhi_to_anhi(nhi_) container_of((nhi_), struct apple_nhi, nhi)
++
++/**
++ * apple_cio_rtkit_shmem_setup - Map an RTKit shared memory buffer
++ * @cookie: ACIO instance passed to RTKit
++ * @bfr: RTKit shared memory buffer descriptor
++ *
++ * Translate the firmware-provided IOVA into the ACIO SRAM mapping and reject
++ * buffers that fall outside the reserved SRAM resource.
++ *
++ * Return: 0 on success or a negative error code on failure.
++ */
++static int apple_cio_rtkit_shmem_setup(void *cookie, struct apple_rtkit_shmem *bfr)
++{
++	struct apple_cio *acio = cookie;
++	struct resource res = {
++		.name = "acio_rtkit_buffer",
++		.flags = acio->sram_res->flags,
++	};
++
++	if (!bfr->iova)
++		return -EIO;
++
++	if (bfr->iova < APPLE_CIO_SRAM_IOVA_BASE) {
++		dev_err(acio->dev, "firmware requested invalid buffer before SRAM IOVA base 0x%llx\n",
++			bfr->iova);
++		return -EFAULT;
++	}
++
++	res.start = bfr->iova - APPLE_CIO_SRAM_IOVA_BASE + acio->sram_res->start;
++	res.end = res.start + bfr->size - 1;
++
++	if (res.end < res.start) {
++		dev_err(acio->dev, "firmware requested invalid buffer %pR\n", &res);
++		return -EFAULT;
++	}
++
++	if (!resource_contains(acio->sram_res, &res)) {
++		dev_err(acio->dev, "firmware requested buffer %pR outside SRAM %pR\n", &res,
++			acio->sram_res);
++		return -EFAULT;
++	}
++
++	bfr->iomem = acio->sram_base + (res.start - acio->sram_res->start);
++	bfr->is_mapped = true;
++	return 0;
++}
++
++static const struct apple_rtkit_ops apple_cio_rtkit_ops = {
++	.shmem_setup = apple_cio_rtkit_shmem_setup,
++};
++
++static int apple_nhi_probe_irqs(struct apple_nhi *anhi)
++{
++	int n_irqs;
++	char name[64];
++
++	n_irqs = platform_irq_count(anhi->pdev);
++	if (n_irqs < 0)
++		return dev_err_probe(anhi->dev, n_irqs, "platform_irq_count failed\n");
++	if (n_irqs == 0) {
++		dev_err(anhi->dev, "No interrupts found\n");
++		return -EINVAL;
++	}
++	if (n_irqs % 2) {
++		dev_err(anhi->dev, "Invalid number of interrupts: %d must be even\n", n_irqs);
++		return -EINVAL;
++	}
++	anhi->n_rings = n_irqs / 2;
++
++	anhi->rx_irqs = devm_kcalloc(anhi->dev, anhi->n_rings, sizeof(*anhi->rx_irqs), GFP_KERNEL);
++	if (!anhi->rx_irqs)
++		return -ENOMEM;
++	anhi->tx_irqs = devm_kcalloc(anhi->dev, anhi->n_rings, sizeof(*anhi->tx_irqs), GFP_KERNEL);
++	if (!anhi->tx_irqs)
++		return -ENOMEM;
++	anhi->rx_irq_names = devm_kcalloc(anhi->dev, anhi->n_rings,
++					  sizeof(*anhi->rx_irq_names), GFP_KERNEL);
++	if (!anhi->rx_irq_names)
++		return -ENOMEM;
++	anhi->tx_irq_names = devm_kcalloc(anhi->dev, anhi->n_rings,
++					  sizeof(*anhi->tx_irq_names), GFP_KERNEL);
++	if (!anhi->tx_irq_names)
++		return -ENOMEM;
++
++	for (int i = 0; i < anhi->n_rings; ++i) {
++		snprintf(name, sizeof(name), "rxring%d", i);
++		anhi->rx_irqs[i] = platform_get_irq_byname(anhi->pdev, name);
++		if (anhi->rx_irqs[i] < 0)
++			return anhi->rx_irqs[i];
++		anhi->rx_irq_names[i] = devm_kasprintf(anhi->dev, GFP_KERNEL, "%s-%s",
++						       dev_name(anhi->dev), name);
++		if (!anhi->rx_irq_names[i])
++			return -ENOMEM;
++
++		snprintf(name, sizeof(name), "txring%d", i);
++		anhi->tx_irqs[i] = platform_get_irq_byname(anhi->pdev, name);
++		if (anhi->tx_irqs[i] < 0)
++			return anhi->tx_irqs[i];
++		anhi->tx_irq_names[i] = devm_kasprintf(anhi->dev, GFP_KERNEL, "%s-%s",
++						       dev_name(anhi->dev), name);
++		if (!anhi->tx_irq_names[i])
++			return -ENOMEM;
++	}
++
++	return 0;
++}
++
++static unsigned int apple_cio_ring_index(struct tb_ring *ring)
++{
++	struct apple_nhi *anhi = nhi_to_anhi(ring->nhi);
++
++	if (ring->is_tx)
++		return ring->hop;
++	else
++		return ring->hop + anhi->n_rings;
++}
++
++static void apple_nhi_ring_interrupt_active(struct tb_ring *ring, bool active)
++{
++	struct apple_nhi *anhi = nhi_to_anhi(ring->nhi);
++	unsigned int idx = apple_cio_ring_index(ring);
++	u32 reg, interval;
++
++	lockdep_assert_held(&ring->nhi->lock);
++
++	if (active && ring->interval_nsec) {
++		interval = min_t(u32, ring->interval_nsec,
++				 FIELD_MAX(APPLE_CIO_NHI_IRQ_THROTTLE_INTERVAL_MASK) *
++				 APPLE_CIO_NHI_IRQ_THROTTLE_GRANULARITY_NSEC);
++		interval = DIV_ROUND_UP(interval,
++					APPLE_CIO_NHI_IRQ_THROTTLE_GRANULARITY_NSEC);
++		writel(interval, anhi->nhi_base + APPLE_CIO_NHI_IRQ_THROTTLE +
++				 4 * idx);
++	}
++
++	reg = readl(anhi->nhi_base + APPLE_CIO_NHI_IRQ_ENABLE);
++
++	if (active)
++		reg |= BIT(idx);
++	else
++		reg &= ~BIT(idx);
++
++	writel(reg, anhi->nhi_base + APPLE_CIO_NHI_IRQ_ENABLE);
++}
++
++static void apple_nhi_ring_interrupt_mask(struct tb_ring *ring, bool mask)
++{
++	apple_nhi_ring_interrupt_active(ring, !mask);
++}
++
++static irqreturn_t apple_cio_ring_irq(int irq, void *data)
++{
++	struct tb_ring *ring = data;
++	struct apple_nhi *anhi = nhi_to_anhi(ring->nhi);
++	unsigned int idx = apple_cio_ring_index(ring);
++
++	guard(spinlock)(&ring->nhi->lock);
++	guard(spinlock)(&ring->lock);
++
++	writel(BIT(idx), anhi->nhi_base + APPLE_CIO_NHI_IRQ_STATUS);
++	if (!ring->running)
++		return IRQ_HANDLED;
++
++	if (ring->start_poll) {
++		apple_nhi_ring_interrupt_mask(ring, true);
++		ring->start_poll(ring->poll_data);
++	} else {
++		schedule_work(&ring->work);
++	}
++
++	return IRQ_HANDLED;
++}
++
++
++static int apple_nhi_request_irq(struct tb_ring *ring, bool no_suspend)
++{
++	struct apple_nhi *anhi = nhi_to_anhi(ring->nhi);
++	const char *name;
++
++	if (ring->is_tx) {
++		ring->irq = anhi->tx_irqs[ring->hop];
++		name = anhi->tx_irq_names[ring->hop];
++	} else {
++		ring->irq = anhi->rx_irqs[ring->hop];
++		name = anhi->rx_irq_names[ring->hop];
++	}
++
++	return devm_request_irq(anhi->dev, ring->irq, apple_cio_ring_irq,
++				no_suspend ? IRQF_NO_SUSPEND : 0, name, ring);
++}
++
++static void apple_nhi_release_irq(struct tb_ring *ring)
++{
++	if (ring->irq <= 0)
++		return;
++
++	devm_free_irq(ring->nhi->dev, ring->irq, ring);
++	ring->irq = 0;
++}
++
++static void apple_nhi_ring_configure(struct tb_ring *ring, u32 flags, u32 e2e_flags)
++{
++	struct apple_nhi *anhi = nhi_to_anhi(ring->nhi);
++	void __iomem *options;
++	u32 sof_eof_mask;
++
++	lockdep_assert_held(&ring->lock);
++
++	options = anhi->nhi_base + ring->hop * APPLE_CIO_NHI_RING_STRIDE + 0x10;
++
++	if (ring->is_tx) {
++		options += APPLE_CIO_NHI_TXRING_DESC_BASE;
++
++		/*
++		 * All TX rings share what macOS calls a shared buffer with 232 entries. This is how
++		 * macOS splits it up, ring 0 only carries control packets and gets the minimum.
++		 */
++		if (ring->hop == 0)
++			writel(2, options + 4);
++		else if (ring->hop <= 5)
++			writel(40, options + 4);
++		else
++			writel(5, options + 4);
++	} else {
++		options += APPLE_CIO_NHI_RXRING_DESC_BASE;
++
++		sof_eof_mask = ring->sof_mask << 16 | ring->eof_mask;
++		writel(sof_eof_mask, options + 4);
++		writel(sof_eof_mask, anhi->pdf_base + ring->hop * APPLE_CIO_NHI_PDF_STRIDE);
++	}
++
++	/*
++	 * The firmware samples the ring configuration when the valid bit is set and E2E flow
++	 * control never engages when configured afterwards. Write everything at once like macOS.
++	 */
++	writel(flags | e2e_flags, options);
++}
++
++static const struct tb_nhi_ops apple_nhi_ops = {
++	.request_ring_irq = apple_nhi_request_irq,
++	.release_ring_irq = apple_nhi_release_irq,
++	.ring_interrupt_active = apple_nhi_ring_interrupt_active,
++	.ring_interrupt_mask = apple_nhi_ring_interrupt_mask,
++	.ring_configure = apple_nhi_ring_configure,
++};
++
++static const struct tb_nhi_ring_layout apple_nhi_ring_layout = {
++	.tx_desc_base = APPLE_CIO_NHI_TXRING_DESC_BASE,
++	.rx_desc_base = APPLE_CIO_NHI_RXRING_DESC_BASE,
++	.desc_stride = APPLE_CIO_NHI_RING_STRIDE,
++	.tx_options_base = APPLE_CIO_NHI_TXRING_DESC_BASE + 0x10,
++	.rx_options_base = APPLE_CIO_NHI_RXRING_DESC_BASE + 0x10,
++	.options_stride = APPLE_CIO_NHI_RING_STRIDE,
++};
++
++static int apple_nhi_probe(struct platform_device *pdev)
++{
++	struct apple_cio *acio = dev_get_drvdata(pdev->dev.parent);
++	struct apple_nhi *anhi;
++	struct apple_tunable *tunable;
++	struct resource *res;
++	struct tb_port *port;
++	int cap_apple;
++	int ret = 0;
++
++	anhi = devm_kzalloc(&pdev->dev, sizeof(*anhi), GFP_KERNEL);
++	if (!anhi) {
++		ret = -ENOMEM;
++		goto err;
++	}
++
++	anhi->pdev = pdev;
++	anhi->dev = &pdev->dev;
++	anhi->np = pdev->dev.of_node;
++	anhi->acio = acio;
++	platform_set_drvdata(pdev, anhi);
++
++	ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(42));
++	if (ret)
++		goto err;
++
++	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "nhi");
++	anhi->nhi_base = devm_ioremap_resource(&pdev->dev, res);
++	if (IS_ERR(anhi->nhi_base)) {
++		ret = dev_err_probe(&pdev->dev, PTR_ERR(anhi->nhi_base),
++				    "Unable to map NHI regs\n");
++		goto err;
++	}
++	tunable = devm_apple_tunable_parse(&pdev->dev, anhi->np, "apple,tunable-nhi", res);
++	if (IS_ERR(tunable)) {
++		ret = dev_err_probe(&pdev->dev, PTR_ERR(tunable), "Unable to load NHI tunable\n");
++		goto err;
++	}
++	apple_tunable_apply(anhi->nhi_base, tunable);
++
++	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "pdf");
++	anhi->pdf_base = devm_ioremap_resource(&pdev->dev, res);
++	if (IS_ERR(anhi->pdf_base)) {
++		ret = dev_err_probe(&pdev->dev, PTR_ERR(anhi->pdf_base),
++				    "Unable to map PDF regs\n");
++		goto err;
++	}
++
++	ret = apple_nhi_probe_irqs(anhi);
++	if (ret)
++		goto err;
++
++	spin_lock_init(&anhi->nhi.lock);
++	anhi->nhi.iommu_dma_protection = true;
++	anhi->nhi.ops = &apple_nhi_ops;
++	anhi->nhi.ring_layout = &apple_nhi_ring_layout;
++	anhi->nhi.iobase = anhi->nhi_base;
++	anhi->nhi.quirks = QUIRK_NO_DMA_PORT | QUIRK_NO_USB3_BW_ALLOC;
++
++	anhi->nhi.hop_count = readl(anhi->nhi_base + APPLE_CIO_NHI_HOP_COUNT) &
++			      APPLE_CIO_NHI_HOP_COUNT_MASK;
++	if (anhi->nhi.hop_count != anhi->n_rings) {
++		ret = dev_err_probe(anhi->dev, -EINVAL, "Ring IRQs (%zd) != HOP_COUNT (%d)\n",
++				    anhi->n_rings, anhi->nhi.hop_count);
++		goto err;
++	}
++
++	anhi->nhi.tx_rings = devm_kcalloc(&pdev->dev, anhi->nhi.hop_count,
++					  sizeof(*anhi->nhi.tx_rings), GFP_KERNEL);
++	anhi->nhi.rx_rings = devm_kcalloc(&pdev->dev, anhi->nhi.hop_count,
++					  sizeof(*anhi->nhi.rx_rings), GFP_KERNEL);
++	if (!anhi->nhi.tx_rings || !anhi->nhi.rx_rings) {
++		ret = -ENOMEM;
++		goto err;
++	}
++
++	anhi->nhi.dev = &pdev->dev;
++	init_completion(&anhi->nhi.domain_released);
++	anhi->tb = tb_probe(&anhi->nhi);
++	if (!anhi->tb) {
++		ret = dev_err_probe(anhi->dev, -ENODEV,
++				    "Failed to init software connection manager\n");
++		goto err;
++	}
++
++	ret = tb_domain_add(anhi->tb, false);
++	if (ret) {
++		dev_err_probe(anhi->dev, ret, "failed to add TB domain\n");
++		tb_domain_put(anhi->tb);
++		wait_for_completion(&anhi->nhi.domain_released);
++		goto err;
++	}
++
++	mutex_lock(&anhi->tb->lock);
++
++	if (!anhi->tb->root_switch->drom) {
++		dev_err(anhi->dev, "No valid host DROM in the device tree\n");
++		ret = -EINVAL;
++		goto err_unlock_tb_domain;
++	}
++
++	cap_apple = tb_switch_find_vse_cap(anhi->tb->root_switch, TB_VSE_CAP_APPLE);
++
++	if (cap_apple < 0) {
++		dev_err(anhi->dev, "Unable to find VSE Apple capability: %d\n",
++			cap_apple);
++		ret = cap_apple;
++		goto err_unlock_tb_domain;
++	}
++
++	/*
++	 * The ports are locked after reset. Unlock them before writing the cable information which
++	 * will bring up the link and start the first scan such that XDomain responses are not
++	 * rejected by our own router.
++	 */
++	tb_switch_for_each_port(anhi->tb->root_switch, port) {
++		if (!tb_port_is_null(port))
++			continue;
++		ret = tb_port_unlock(port);
++		if (ret)
++			dev_warn(anhi->dev, "Failed to unlock port %d: %d\n",
++				 port->port, ret);
++	}
++
++	ret = tb_sw_write(anhi->tb->root_switch, &acio->target_cable_info, TB_CFG_SWITCH,
++			  cap_apple + TB_VSE_CAP_APPLE_CABLE_INFO, 1);
++	if (ret) {
++		dev_warn(anhi->dev, "Setting VSE Apple cable info failed: %d\n", ret);
++		goto err_unlock_tb_domain;
++	}
++
++	mutex_unlock(&anhi->tb->lock);
++
++	acio->nhi_boot_status = 0;
++	complete(&acio->nhi_boot_completion);
++	return 0;
++
++err_unlock_tb_domain:
++	mutex_unlock(&anhi->tb->lock);
++	tb_domain_remove(anhi->tb);
++	wait_for_completion(&anhi->nhi.domain_released);
++err:
++	acio->nhi_boot_status = ret;
++	complete(&acio->nhi_boot_completion);
++	return ret;
++}
++
++static void apple_nhi_remove(struct platform_device *pdev)
++{
++	struct apple_nhi *anhi = platform_get_drvdata(pdev);
++
++	tb_domain_remove(anhi->tb);
++	wait_for_completion(&anhi->nhi.domain_released);
++}
++
++static const struct of_device_id apple_nhi_match[] = {
++	{
++		.compatible = "apple,t8103-usb4-nhi",
++	},
++	{},
++};
++MODULE_DEVICE_TABLE(of, apple_nhi_match);
++
++static struct platform_driver apple_nhi_driver = {
++	.driver = {
++		.name = "thunderbolt-apple-nhi",
++		.of_match_table = apple_nhi_match,
++	},
++	.probe = apple_nhi_probe,
++	.remove = apple_nhi_remove,
++};
++
++/**
++ * apple_cio_stop - Stop and power down the ACIO complex
++ * @acio: ACIO complex to stop
++ *
++ * Remove the NHI and DART children before shutting down the co-processor and
++ * dropping the power-domain links. The Type-C PHY must remain configured
++ * until this function returns. The caller must hold @acio->lock.
++ */
++static void apple_cio_stop(struct apple_cio *acio)
++{
++	int ret, i;
++
++	lockdep_assert_held(&acio->lock);
++
++	/*
++	 * First, shutdown the blocks inside the ACIO complex, like the NHI and the IOMMU.
++	 * After we shut down the ACIO co-processor we will no longer be able to access
++	 * the MMIO space of these so make sure nothing tries to do just that.
++	 */
++	of_platform_depopulate(acio->dev);
++
++	/* Try to shut down and power off the co-processor gracefully */
++	ret = apple_rtkit_poweroff(acio->rtk);
++	if (ret)
++		dev_warn(acio->dev,
++			 "Failed to shutdown M3 RTKit, continuing ACIO shutdown anyway\n");
++	apple_rtkit_free(acio->rtk);
++
++	/* Finally, remove the links to the PD domains to power everything off */
++	for (i = 0; i < acio->pd_list->num_pds; i++) {
++		if (acio->pd_list->pd_links[i])
++			device_link_del(acio->pd_list->pd_links[i]);
++		acio->pd_list->pd_links[i] = NULL;
++	}
++
++	acio->current_cable_info = 0;
++}
++
++/**
++ * apple_cio_start - Power up and start the ACIO complex
++ * @acio: ACIO complex to start
++ *
++ * The Type-C PHY must already be configured for USB4 or Thunderbolt. Power up
++ * ACIO, boot its RTKit co-processor, populate its child devices and wait for
++ * the NHI to register the USB4 domain. All completed steps are unwound on
++ * failure. The caller must hold @acio->lock.
++ *
++ * Return: 0 on success or a negative error code on failure.
++ */
++static int apple_cio_start(struct apple_cio *acio)
++{
++	struct device_link *link;
++	int i, ret;
++	u32 state;
++
++	lockdep_assert_held(&acio->lock);
++
++	/* Create device links to the power domains in order to power them on */
++	for (i = 0; i < acio->pd_list->num_pds; i++) {
++		link = device_link_add(acio->dev, acio->pd_list->pd_devs[i],
++				       DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME | DL_FLAG_RPM_ACTIVE);
++		if (!link) {
++			ret = -ENODEV;
++			goto remove_links;
++		}
++		acio->pd_list->pd_links[i] = link;
++	}
++
++	/*
++	 * After the power domains are on we need to signal and wait for the ACIO block
++	 * to actually start before we can bring up the co-processor.
++	 */
++	ret = reset_control_deassert(acio->reset);
++	if (ret) {
++		dev_err(acio->dev, "ACIO block failed to start: %d\n", ret);
++		goto remove_links;
++	}
++
++	/* Start and wait for the co-processor to boot */
++	writel(APPLE_CIO_M3_CTRL_START, acio->rc_base + APPLE_CIO_M3_CTRL);
++	acio->rtk = apple_rtkit_init(acio->dev, acio, NULL, 0, &apple_cio_rtkit_ops);
++	if (IS_ERR(acio->rtk)) {
++		ret = PTR_ERR(acio->rtk);
++		dev_err(acio->dev, "Failed to initialize RTKit: %d\n", ret);
++		goto remove_links;
++	}
++
++	ret = apple_rtkit_boot(acio->rtk);
++	if (ret) {
++		dev_err(acio->dev, "M3 RTKit failed to boot: %d\n", ret);
++		goto err_free_rtkit;
++	}
++
++	ret = readl_poll_timeout(acio->rc_base + APPLE_CIO_M3_STAT, state,
++				 state & APPLE_CIO_M3_STAT_STATE, 100, 500000);
++	if (ret < 0) {
++		dev_err(acio->dev, "M3 firmware failed to get ready: %d\n", ret);
++		goto err_shutdown_rtkit;
++	}
++
++	apple_tunable_apply(acio->rc_base, acio->rc_tunable);
++
++	/*
++	 * Bring up devices which are part of ACIO and are now accessible by the main SoC
++	 * and specifically wait for the NHI to be up to prevent concurrent shutdowns.
++	 */
++	reinit_completion(&acio->nhi_boot_completion);
++	ret = of_platform_populate(acio->np, NULL, NULL, acio->dev);
++	if (ret) {
++		dev_err(acio->dev, "failed to populate children: %d\n", ret);
++		goto err_depopulate;
++	}
++
++	if (!wait_for_completion_timeout(&acio->nhi_boot_completion,
++					 msecs_to_jiffies(APPLE_CIO_NHI_BOOT_TIMEOUT_MS))) {
++		dev_err(acio->dev, "Timed out waiting for the NHI to come up\n");
++		ret = -ETIMEDOUT;
++		goto err_depopulate;
++	}
++	if (acio->nhi_boot_status) {
++		ret = acio->nhi_boot_status;
++		goto err_depopulate;
++	}
++
++	acio->current_cable_info = acio->target_cable_info;
++	return 0;
++
++err_depopulate:
++	of_platform_depopulate(acio->dev);
++err_shutdown_rtkit:
++	/* Ignore errors here since we're about to cut power to the entire block anyway */
++	apple_rtkit_poweroff(acio->rtk);
++err_free_rtkit:
++	apple_rtkit_free(acio->rtk);
++remove_links:
++	/* Cut power to reset the entire block  */
++	for (i = 0; i < acio->pd_list->num_pds; i++) {
++		if (acio->pd_list->pd_links[i])
++			device_link_del(acio->pd_list->pd_links[i]);
++		acio->pd_list->pd_links[i] = NULL;
++	}
++	return ret;
++}
++
++/**
++ * apple_cio_tbt_switch_set - Handle a USB4/Thunderbolt cable transition
++ * @sw: USB4/Thunderbolt switch
++ * @data: New cable state and negotiated cable details
++ *
++ * Translate the cable details into the Apple host-router representation and
++ * synchronously power ACIO up or down. The Type-C PD driver must configure
++ * the PHY before an active transition and must request the inactive state
++ * before shutting the PHY down.
++ *
++ * Return: 0 on success or a negative error code on failure.
++ */
++static int apple_cio_tbt_switch_set(struct typec_thunderbolt_switch_dev *sw,
++				    const struct typec_thunderbolt_switch_data *data)
++{
++	struct apple_cio *acio = typec_thunderbolt_switch_get_drvdata(sw);
++
++	guard(mutex)(&acio->lock);
++
++	dev_dbg(acio->dev, "set cable state: %d\n", data->state);
++
++	switch (data->state) {
++	case TYPEC_THUNDERBOLT_SWITCH_OFF:
++		acio->target_cable_info = 0;
++		break;
++	case TYPEC_THUNDERBOLT_SWITCH_TBT:
++		acio->target_cable_info = TB_VSE_CAP_APPLE_CABLE_INFO_PRESENT;
++		acio->target_cable_info |= TB_VSE_CAP_APPLE_CABLE_INFO_TBT2_3;
++		if (data->tbt.cable_mode & TBT_CABLE_ACTIVE_PASSIVE) {
++			acio->target_cable_info |= TB_VSE_CAP_APPLE_CABLE_INFO_ACTIVE_CABLE;
++			if (!(data->tbt.cable_mode & TBT_CABLE_LINK_TRAINING))
++				acio->target_cable_info |= TB_VSE_CAP_APPLE_CABLE_INFO_BIDIR_LSRX;
++		}
++		/* bit 16 of the Device Discover Mode VDO is 1 for a legacy TBT2 adapter */
++		if (TBT_ADAPTER(data->tbt.device_mode))
++			acio->target_cable_info |= TB_VSE_CAP_APPLE_CABLE_INFO_LEGACY_ADAPTER;
++		if (TBT_CABLE_SPEED(data->tbt.cable_mode) == TBT_CABLE_10_AND_20GBPS)
++			acio->target_cable_info |= TB_VSE_CAP_APPLE_CABLE_INFO_20_GBPS;
++		if (data->orientation == TYPEC_ORIENTATION_REVERSE)
++			acio->target_cable_info |= TB_VSE_CAP_APPLE_CABLE_INFO_ORIENTATION_REVERSE;
++		dev_dbg(acio->dev,
++			"TBT cable: cable_mode 0x%x, device_mode 0x%x, enter_vdo 0x%x, orientation %d -> cable info 0x%x\n",
++			data->tbt.cable_mode, data->tbt.device_mode,
++			data->tbt.enter_vdo, data->orientation,
++			acio->target_cable_info);
++		break;
++	case TYPEC_THUNDERBOLT_SWITCH_USB4:
++		acio->target_cable_info = TB_VSE_CAP_APPLE_CABLE_INFO_PRESENT;
++		if (FIELD_GET(EUDO_CABLE_TYPE_MASK, data->usb4.eudo) != EUDO_CABLE_TYPE_PASSIVE)
++			acio->target_cable_info |= TB_VSE_CAP_APPLE_CABLE_INFO_ACTIVE_CABLE;
++		if (FIELD_GET(EUDO_CABLE_SPEED_MASK, data->usb4.eudo) >= EUDO_CABLE_SPEED_USB4_GEN3)
++			acio->target_cable_info |= TB_VSE_CAP_APPLE_CABLE_INFO_20_GBPS;
++		if (data->orientation == TYPEC_ORIENTATION_REVERSE)
++			acio->target_cable_info |= TB_VSE_CAP_APPLE_CABLE_INFO_ORIENTATION_REVERSE;
++		dev_dbg(acio->dev, "USB4 cable: eudo 0x%x, orientation %d -> cable info 0x%x\n",
++			data->usb4.eudo, data->orientation, acio->target_cable_info);
++		break;
++	}
++
++	if (acio->target_cable_info == acio->current_cable_info)
++		return 0;
++
++	/*
++	 * Transitions between different cables without a shutdown inbetween are invalid and can
++	 * only happen when there's a bug inside the Type-C PD driver. If we tried such a
++	 * transition, ACIO would crash and then trigger some watchdog that would reset the entire
++	 * SoC a few seconds later. Shutting down instead only makes the connected device not work
++	 * but we should be able to recover once the next cable is plugged in.
++	 */
++	if (acio->current_cable_info && acio->target_cable_info) {
++		dev_err(acio->dev,
++			"Invalid cable transition from 0x%x to 0x%x, shutting down instead\n",
++			acio->current_cable_info, acio->target_cable_info);
++		acio->target_cable_info = 0;
++	}
++
++	/*
++	 * Bring up or power down the ACIO complex
++	 * current_cable_info will be updated in the start/stop functions
++	 */
++	if (acio->target_cable_info)
++		return apple_cio_start(acio);
++
++	apple_cio_stop(acio);
++	return 0;
++}
++
++static int apple_cio_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct apple_cio *acio;
++	int ret;
++
++	acio = devm_kzalloc(dev, sizeof(*acio), GFP_KERNEL);
++	if (!acio)
++		return -ENOMEM;
++	platform_set_drvdata(pdev, acio);
++
++	ret = devm_mutex_init(dev, &acio->lock);
++	if (ret)
++		return ret;
++	init_completion(&acio->nhi_boot_completion);
++	acio->dev = &pdev->dev;
++	acio->np = dev->of_node;
++
++	acio->sram_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "sram");
++	if (!acio->sram_res)
++		return dev_err_probe(dev, -EIO, "Failed to get SRAM resource\n");
++	acio->sram_base = devm_ioremap_resource(dev, acio->sram_res);
++	if (IS_ERR(acio->sram_base))
++		return dev_err_probe(dev, PTR_ERR(acio->sram_base), "Failed to map SRAM\n");
++
++	acio->rc_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "rc");
++	acio->rc_base = devm_ioremap_resource(&pdev->dev, acio->rc_res);
++	if (IS_ERR(acio->rc_base))
++		return dev_err_probe(dev, PTR_ERR(acio->rc_base), "Unable to map rc regs\n");
++	acio->rc_tunable =
++		devm_apple_tunable_parse(dev, acio->np, "apple,tunable-rc", acio->rc_res);
++	if (IS_ERR(acio->rc_tunable))
++		return dev_err_probe(dev, PTR_ERR(acio->rc_tunable), "Unable to load rc tunable\n");
++
++	acio->reset = devm_reset_control_get_exclusive(dev, NULL);
++	if (IS_ERR(acio->reset))
++		return dev_err_probe(dev, PTR_ERR(acio->reset), "Unable to get CIO reset\n");
++
++	/*
++	 * If there is only a single domain listed in the device tree the platform driver
++	 * framework will already attach it. Thus, if we find an already attached domain
++	 * here something's wrong in the device tree because we expect at least three separate
++	 * domains that we have to control manually.
++	 */
++	if (dev->pm_domain) {
++		dev_err(dev, "PM domain already attached, check if the DT lists three domains\n");
++		return -EINVAL;
++	}
++
++	/*
++	 * Find and attach the PM domains but don't power them on yet since we must only
++	 * do that after the PHY has already been configured into USB4/Thunderbolt mode.
++	 */
++	struct dev_pm_domain_attach_data pd_data = {
++		.pd_flags = PD_FLAG_NO_DEV_LINK,
++	};
++	ret = devm_pm_domain_attach_list(dev, &pd_data, &acio->pd_list);
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "Unable to attach PM domains\n");
++	else if (ret < 3)
++		return dev_err_probe(dev, -EINVAL, "Not enough PM domains\n");
++
++	/* And finally register the OOB notification for Thunderbolt/USB4 cables */
++	struct typec_thunderbolt_switch_desc desc = {
++		.fwnode = pdev->dev.fwnode,
++		.set = apple_cio_tbt_switch_set,
++		.drvdata = acio,
++	};
++	acio->tbt_switch = typec_thunderbolt_switch_register(dev, &desc);
++	if (IS_ERR(acio->tbt_switch))
++		return dev_err_probe(dev, PTR_ERR(acio->tbt_switch),
++				     "Unable to register thunderbolt switch\n");
++
++	return 0;
++}
++
++static void apple_cio_remove(struct platform_device *pdev)
++{
++	struct apple_cio *acio = platform_get_drvdata(pdev);
++
++	typec_thunderbolt_switch_unregister(acio->tbt_switch);
++
++	guard(mutex)(&acio->lock);
++	if (acio->current_cable_info)
++		apple_cio_stop(acio);
++}
++
++static int apple_cio_prepare(struct device *dev)
++{
++	struct apple_cio *acio = dev_get_drvdata(dev);
++
++	guard(mutex)(&acio->lock);
++
++	if (acio->current_cable_info) {
++		dev_err(dev, "unable to suspend while a USB4/Thunderbolt connection is active\n");
++		return -EBUSY;
++	}
++
++	return 0;
++}
++
++static const struct dev_pm_ops apple_cio_pm_ops = {
++	.prepare = apple_cio_prepare,
++};
++
++static const struct of_device_id apple_acio_match[] = {
++	{
++		.compatible = "apple,t8103-usb4-acio",
++	},
++	{},
++};
++MODULE_DEVICE_TABLE(of, apple_acio_match);
++
++static struct platform_driver apple_cio_driver = {
++	.driver = {
++		.name = "thunderbolt-apple-acio",
++		.of_match_table = apple_acio_match,
++		.pm = pm_sleep_ptr(&apple_cio_pm_ops),
++	},
++	.probe = apple_cio_probe,
++	.remove = apple_cio_remove,
++};
++
++static struct platform_driver * const apple_cio_drivers[] = {
++	&apple_nhi_driver,
++	&apple_cio_driver,
++};
++
++static int __init apple_cio_init(void)
++{
++	return platform_register_drivers(apple_cio_drivers,
++					 ARRAY_SIZE(apple_cio_drivers));
++}
++
++static void __exit apple_cio_exit(void)
++{
++	platform_unregister_drivers(apple_cio_drivers,
++				    ARRAY_SIZE(apple_cio_drivers));
++}
++
++module_init(apple_cio_init);
++module_exit(apple_cio_exit);
++
++MODULE_AUTHOR("Sven Peter <sven@kernel.org>");
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("Apple Silicon USB4/Thunderbolt driver");
+diff --git a/drivers/thunderbolt/cap.c b/drivers/thunderbolt/cap.c
+index 4ab22d5..e000a53 100644
+--- a/drivers/thunderbolt/cap.c
++++ b/drivers/thunderbolt/cap.c
+@@ -6,6 +6,7 @@
+  * Copyright (C) 2018, Intel Corporation
+  */
+ 
++#include <linux/export.h>
+ #include <linux/slab.h>
+ #include <linux/errno.h>
+ 
+@@ -254,3 +255,4 @@ int tb_switch_find_vse_cap(struct tb_switch *sw, enum tb_switch_vse_cap vsec)
+ 
+ 	return -ENOENT;
+ }
++EXPORT_SYMBOL_FOR_MODULES(tb_switch_find_vse_cap, "thunderbolt_apple");
+diff --git a/drivers/thunderbolt/ctl.c b/drivers/thunderbolt/ctl.c
+index 965988b..41d554a 100644
+--- a/drivers/thunderbolt/ctl.c
++++ b/drivers/thunderbolt/ctl.c
+@@ -8,6 +8,7 @@
+ 
+ #include <linux/crc32.h>
+ #include <linux/delay.h>
++#include <linux/export.h>
+ #include <linux/slab.h>
+ #include <linux/pci.h>
+ #include <linux/dmapool.h>
+@@ -1158,6 +1159,7 @@ int tb_cfg_write(struct tb_ctl *ctl, const void *buffer, u64 route, u32 port,
+ 	}
+ 	return res.err;
+ }
++EXPORT_SYMBOL_FOR_MODULES(tb_cfg_write, "thunderbolt_apple");
+ 
+ /**
+  * tb_cfg_get_upstream_port() - get upstream port number of switch at route
+diff --git a/drivers/thunderbolt/domain.c b/drivers/thunderbolt/domain.c
+index 24611f0..477a642 100644
+--- a/drivers/thunderbolt/domain.c
++++ b/drivers/thunderbolt/domain.c
+@@ -490,6 +490,7 @@ int tb_domain_add(struct tb *tb, bool reset)
+ 
+ 	return ret;
+ }
++EXPORT_SYMBOL_FOR_MODULES(tb_domain_add, "thunderbolt_apple");
+ 
+ /**
+  * tb_domain_remove() - Removes and releases a domain
+@@ -514,6 +515,7 @@ void tb_domain_remove(struct tb *tb)
+ 
+ 	device_unregister(&tb->dev);
+ }
++EXPORT_SYMBOL_FOR_MODULES(tb_domain_remove, "thunderbolt_apple");
+ 
+ /**
+  * tb_domain_suspend_noirq() - Suspend a domain
+@@ -788,6 +790,21 @@ int tb_domain_approve_xdomain_paths(struct tb *tb, struct tb_xdomain *xd,
+ 			transmit_ring, receive_path, receive_ring);
+ }
+ 
++static void tb_domain_reset_interface(struct tb *tb)
++{
++	struct tb_nhi *nhi = tb->nhi;
++
++	if (!nhi->ops->reset_interface)
++		return;
++
++	guard(mutex)(&tb->lock);
++
++	/* The reset clears the ring state so stop the control channel */
++	tb_ctl_stop(tb->ctl);
++	nhi->ops->reset_interface(nhi);
++	tb_ctl_start(tb->ctl);
++}
++
+ /**
+  * tb_domain_disconnect_xdomain_paths() - Disable DMA paths for XDomain
+  * @tb: Domain disabling the DMA paths
+@@ -810,11 +827,20 @@ int tb_domain_disconnect_xdomain_paths(struct tb *tb, struct tb_xdomain *xd,
+ 				       int transmit_path, int transmit_ring,
+ 				       int receive_path, int receive_ring)
+ {
++	int ret;
++
+ 	if (!tb->cm_ops->disconnect_xdomain_paths)
+ 		return -ENOTSUPP;
+ 
+-	return tb->cm_ops->disconnect_xdomain_paths(tb, xd, transmit_path,
++	ret = tb->cm_ops->disconnect_xdomain_paths(tb, xd, transmit_path,
+ 			transmit_ring, receive_path, receive_ring);
++	if (ret)
++		return ret;
++
++	if (tb->nhi->quirks & QUIRK_RESET_DMA_ON_TEARDOWN)
++		tb_domain_reset_interface(tb);
++
++	return 0;
+ }
+ 
+ static int disconnect_xdomain(struct device *dev, void *data)
+diff --git a/drivers/thunderbolt/eeprom.c b/drivers/thunderbolt/eeprom.c
+index 2a13fa6..389de7d 100644
+--- a/drivers/thunderbolt/eeprom.c
++++ b/drivers/thunderbolt/eeprom.c
+@@ -468,14 +468,14 @@ static void tb_switch_drom_free(struct tb_switch *sw)
+ }
+ 
+ /*
+- * tb_drom_copy_efi - copy drom supplied by EFI to sw->drom if present
++ * tb_drom_copy_property - copy drom from a device property if present
+  */
+-static int tb_drom_copy_efi(struct tb_switch *sw, u16 *size)
++static int tb_drom_copy_property(struct tb_switch *sw, const char *name, u16 *size)
+ {
+ 	struct device *dev = sw->tb->nhi->dev;
+ 	int len, res;
+ 
+-	len = device_property_count_u8(dev, "ThunderboltDROM");
++	len = device_property_count_u8(dev, name);
+ 	if (len < 0 || len < sizeof(struct tb_drom_header))
+ 		return -EINVAL;
+ 
+@@ -483,8 +483,7 @@ static int tb_drom_copy_efi(struct tb_switch *sw, u16 *size)
+ 	if (res)
+ 		return res;
+ 
+-	res = device_property_read_u8_array(dev, "ThunderboltDROM", sw->drom,
+-									len);
++	res = device_property_read_u8_array(dev, name, sw->drom, len);
+ 	if (res)
+ 		goto err;
+ 
+@@ -500,6 +499,22 @@ static int tb_drom_copy_efi(struct tb_switch *sw, u16 *size)
+ 	return -EINVAL;
+ }
+ 
++/*
++ * tb_drom_copy_of_apple - copy drom supplied by the device tree for Apple Silicon to sw->drom.
++ */
++static int tb_drom_copy_of_apple(struct tb_switch *sw, u16 *size)
++{
++	return tb_drom_copy_property(sw, "apple,thunderbolt-drom", size);
++}
++
++/*
++ * tb_drom_copy_efi - copy drom supplied by EFI to sw->drom if present
++ */
++static int tb_drom_copy_efi(struct tb_switch *sw, u16 *size)
++{
++	return tb_drom_copy_property(sw, "ThunderboltDROM", size);
++}
++
+ static int tb_drom_copy_nvm(struct tb_switch *sw, u16 *size)
+ {
+ 	u16 drom_offset;
+@@ -675,6 +690,13 @@ static int tb_drom_host_read(struct tb_switch *sw)
+ {
+ 	u16 size;
+ 
++	/*
++	 * Apple Silicon machines always get their host DROM from the Device Tree,
++	 * so make sure to try reading it first before any other method.
++	 */
++	if (!tb_drom_copy_of_apple(sw, &size))
++		return tb_drom_parse(sw, size);
++
+ 	if (tb_switch_is_usb4(sw)) {
+ 		usb4_switch_read_uid(sw, &sw->uid);
+ 		if (!usb4_copy_drom(sw, &size))
+diff --git a/drivers/thunderbolt/nhi.c b/drivers/thunderbolt/nhi.c
+index be18f7b6..04ab1108 100644
+--- a/drivers/thunderbolt/nhi.c
++++ b/drivers/thunderbolt/nhi.c
+@@ -150,6 +150,14 @@ static void ring_interrupt_active(struct tb_ring *ring, bool active)
+ 		nhi_mask_interrupt(ring->nhi, mask, index);
+ }
+ 
++static void nhi_ring_interrupt_active(struct tb_ring *ring, bool active)
++{
++	if (ring->nhi->ops->ring_interrupt_active)
++		ring->nhi->ops->ring_interrupt_active(ring, active);
++	else
++		ring_interrupt_active(ring, active);
++}
++
+ /*
+  * nhi_disable_interrupts() - disable interrupts for all rings
+  *
+@@ -169,19 +177,32 @@ void nhi_disable_interrupts(struct tb_nhi *nhi)
+ 
+ /* ring helper methods */
+ 
++static const struct tb_nhi_ring_layout nhi_default_ring_layout = {
++	.tx_desc_base = REG_TX_RING_BASE,
++	.rx_desc_base = REG_RX_RING_BASE,
++	.desc_stride = 16,
++	.tx_options_base = REG_TX_OPTIONS_BASE,
++	.rx_options_base = REG_RX_OPTIONS_BASE,
++	.options_stride = 32,
++};
++
+ static void __iomem *ring_desc_base(struct tb_ring *ring)
+ {
++	const struct tb_nhi_ring_layout *layout = ring->nhi->ring_layout;
+ 	void __iomem *io = ring->nhi->iobase;
+-	io += ring->is_tx ? REG_TX_RING_BASE : REG_RX_RING_BASE;
+-	io += ring->hop * 16;
++
++	io += ring->is_tx ? layout->tx_desc_base : layout->rx_desc_base;
++	io += ring->hop * layout->desc_stride;
+ 	return io;
+ }
+ 
+ static void __iomem *ring_options_base(struct tb_ring *ring)
+ {
++	const struct tb_nhi_ring_layout *layout = ring->nhi->ring_layout;
+ 	void __iomem *io = ring->nhi->iobase;
+-	io += ring->is_tx ? REG_TX_OPTIONS_BASE : REG_RX_OPTIONS_BASE;
+-	io += ring->hop * 32;
++
++	io += ring->is_tx ? layout->tx_options_base : layout->rx_options_base;
++	io += ring->hop * layout->options_stride;
+ 	return io;
+ }
+ 
+@@ -208,8 +229,10 @@ static void ring_iowrite32desc(struct tb_ring *ring, u32 value, u32 offset)
+ 
+ static void ring_iowrite64desc(struct tb_ring *ring, u64 value, u32 offset)
+ {
+-	iowrite32(value, ring_desc_base(ring) + offset);
+-	iowrite32(value >> 32, ring_desc_base(ring) + offset + 4);
++	void __iomem *base = ring_desc_base(ring);
++
++	iowrite32(value, base + offset);
++	iowrite32(value >> 32, base + offset + 4);
+ }
+ 
+ static void ring_iowrite32options(struct tb_ring *ring, u32 value, u32 offset)
+@@ -217,6 +240,31 @@ static void ring_iowrite32options(struct tb_ring *ring, u32 value, u32 offset)
+ 	iowrite32(value, ring_options_base(ring) + offset);
+ }
+ 
++static void ring_configure(struct tb_ring *ring, u32 flags, u32 e2e_flags)
++{
++	if (ring->is_tx)
++		ring_iowrite32options(ring, 0, 4);
++	else
++		ring_iowrite32options(ring, ring->sof_mask << 16 | ring->eof_mask, 4);
++
++	ring_iowrite32options(ring, flags, 0);
++
++	/*
++	 * Now that the ring valid bit is set we can configure E2E if
++	 * enabled for the ring.
++	 */
++	if (e2e_flags)
++		ring_iowrite32options(ring, flags | e2e_flags, 0);
++}
++
++static void nhi_ring_configure(struct tb_ring *ring, u32 flags, u32 e2e_flags)
++{
++	if (ring->nhi->ops->ring_configure)
++		ring->nhi->ops->ring_configure(ring, flags, e2e_flags);
++	else
++		ring_configure(ring, flags, e2e_flags);
++}
++
+ static bool ring_full(struct tb_ring *ring)
+ {
+ 	return ((ring->head + 1) % ring->size) == ring->tail;
+@@ -400,6 +448,14 @@ static void __ring_interrupt_mask(struct tb_ring *ring, bool mask)
+ 	iowrite32(val, ring->nhi->iobase + reg);
+ }
+ 
++static void nhi_ring_interrupt_mask(struct tb_ring *ring, bool mask)
++{
++	if (ring->nhi->ops->ring_interrupt_mask)
++		ring->nhi->ops->ring_interrupt_mask(ring, mask);
++	else
++		__ring_interrupt_mask(ring, mask);
++}
++
+ /* Both @nhi->lock and @ring->lock should be held */
+ static void __ring_interrupt(struct tb_ring *ring)
+ {
+@@ -407,7 +463,7 @@ static void __ring_interrupt(struct tb_ring *ring)
+ 		return;
+ 
+ 	if (ring->start_poll) {
+-		__ring_interrupt_mask(ring, true);
++		nhi_ring_interrupt_mask(ring, true);
+ 		ring->start_poll(ring->poll_data);
+ 	} else {
+ 		schedule_work(&ring->work);
+@@ -428,7 +484,7 @@ void tb_ring_poll_complete(struct tb_ring *ring)
+ 	spin_lock_irqsave(&ring->nhi->lock, flags);
+ 	spin_lock(&ring->lock);
+ 	if (ring->start_poll)
+-		__ring_interrupt_mask(ring, false);
++		nhi_ring_interrupt_mask(ring, false);
+ 	spin_unlock(&ring->lock);
+ 	spin_unlock_irqrestore(&ring->nhi->lock, flags);
+ }
+@@ -535,6 +591,16 @@ static int nhi_alloc_hop(struct tb_nhi *nhi, struct tb_ring *ring)
+ 	return ret;
+ }
+ 
++static void nhi_free_hop(struct tb_nhi *nhi, struct tb_ring *ring)
++{
++	guard(spinlock_irq)(&nhi->lock);
++
++	if (ring->is_tx)
++		nhi->tx_rings[ring->hop] = NULL;
++	else
++		nhi->rx_rings[ring->hop] = NULL;
++}
++
+ static struct tb_ring *tb_ring_alloc(struct tb_nhi *nhi, u32 hop, int size,
+ 				     bool transmit, unsigned int flags,
+ 				     int e2e_tx_hop, u16 sof_mask, u16 eof_mask,
+@@ -584,19 +650,18 @@ static struct tb_ring *tb_ring_alloc(struct tb_nhi *nhi, u32 hop, int size,
+ 	if (!ring->descriptors)
+ 		goto err_free_ring;
+ 
++	if (nhi_alloc_hop(nhi, ring))
++		goto err_free_descs;
++
+ 	if (!(flags & RING_FLAG_NO_INTERRUPT) && nhi->ops->request_ring_irq) {
+ 		if (nhi->ops->request_ring_irq(ring, flags & RING_FLAG_NO_SUSPEND))
+-			goto err_free_descs;
++			goto err_free_hop;
+ 	}
+ 
+-	if (nhi_alloc_hop(nhi, ring))
+-		goto err_release_msix;
+-
+ 	return ring;
+ 
+-err_release_msix:
+-	if (nhi->ops->release_ring_irq)
+-		nhi->ops->release_ring_irq(ring);
++err_free_hop:
++	nhi_free_hop(nhi, ring);
+ err_free_descs:
+ 	dma_free_coherent(ring->nhi->dev,
+ 			  ring->size * sizeof(*ring->descriptors),
+@@ -658,6 +723,7 @@ EXPORT_SYMBOL_GPL(tb_ring_alloc_rx);
+  */
+ void tb_ring_start(struct tb_ring *ring)
+ {
++	u32 e2e_flags = 0;
+ 	u16 frame_size;
+ 	u32 flags;
+ 
+@@ -681,30 +747,13 @@ void tb_ring_start(struct tb_ring *ring)
+ 		flags = RING_FLAG_ENABLE | RING_FLAG_RAW;
+ 	}
+ 
+-	ring_iowrite64desc(ring, ring->descriptors_dma, 0);
+-	if (ring->is_tx) {
+-		ring_iowrite32desc(ring, ring->size, 12);
+-		ring_iowrite32options(ring, 0, 4);
+-		ring_iowrite32options(ring, flags, 0);
+-	} else {
+-		u32 sof_eof_mask = ring->sof_mask << 16 | ring->eof_mask;
+-
+-		ring_iowrite32desc(ring, (frame_size << 16) | ring->size, 12);
+-		ring_iowrite32options(ring, sof_eof_mask, 4);
+-		ring_iowrite32options(ring, flags, 0);
+-	}
+-
+-	/*
+-	 * Now that the ring valid bit is set we can configure E2E if
+-	 * enabled for the ring.
+-	 */
+ 	if (ring->flags & RING_FLAG_E2E) {
+ 		if (!ring->is_tx) {
+ 			u32 hop;
+ 
+ 			hop = ring->e2e_tx_hop << REG_RX_OPTIONS_E2E_HOP_SHIFT;
+ 			hop &= REG_RX_OPTIONS_E2E_HOP_MASK;
+-			flags |= hop;
++			e2e_flags |= hop;
+ 
+ 			dev_dbg(ring->nhi->dev,
+ 				"enabling E2E for %s %d with TX HopID %d\n",
+@@ -714,12 +763,18 @@ void tb_ring_start(struct tb_ring *ring)
+ 				RING_TYPE(ring), ring->hop);
+ 		}
+ 
+-		flags |= RING_FLAG_E2E_FLOW_CONTROL;
+-		ring_iowrite32options(ring, flags, 0);
++		e2e_flags |= RING_FLAG_E2E_FLOW_CONTROL;
+ 	}
+ 
++	ring_iowrite64desc(ring, ring->descriptors_dma, 0);
++	if (ring->is_tx)
++		ring_iowrite32desc(ring, ring->size, 12);
++	else
++		ring_iowrite32desc(ring, (frame_size << 16) | ring->size, 12);
++	nhi_ring_configure(ring, flags, e2e_flags);
++
+ 	if (!(ring->flags & RING_FLAG_NO_INTERRUPT))
+-		ring_interrupt_active(ring, true);
++		nhi_ring_interrupt_active(ring, true);
+ 	ring->running = true;
+ err:
+ 	spin_unlock(&ring->lock);
+@@ -780,7 +835,7 @@ void tb_ring_stop(struct tb_ring *ring)
+ 		goto err;
+ 	}
+ 	if (!(ring->flags & RING_FLAG_NO_INTERRUPT))
+-		ring_interrupt_active(ring, false);
++		nhi_ring_interrupt_active(ring, false);
+ 
+ 	ring_iowrite32options(ring, 0, 0);
+ 	ring_iowrite64desc(ring, 0, 0);
+@@ -1180,6 +1235,32 @@ static void nhi_reset(struct tb_nhi *nhi)
+ 	dev_warn(nhi->dev, "timeout resetting host router\n");
+ }
+ 
++/**
++ * nhi_reset_interface() - Reset the host interface
++ * @nhi: Host interface to reset
++ *
++ * Brings the registers in the memory BAR back to their default state and
++ * clears the End-to-End Flow Control state. The caller is responsible for
++ * stopping the control channel over the reset because it clears the ring
++ * state as well.
++ */
++void nhi_reset_interface(struct tb_nhi *nhi)
++{
++	u32 val;
++
++	val = ioread32(nhi->iobase + REG_CAPS);
++	/* Only v1 host interfaces implement the reset */
++	if (FIELD_GET(REG_CAPS_VERSION_MASK, val) >= REG_CAPS_VERSION_2)
++		return;
++
++	dev_dbg(nhi->dev, "issuing host interface reset\n");
++
++	iowrite32(REG_HOST_INTERFACE_RESET_RST,
++		  nhi->iobase + REG_HOST_INTERFACE_RESET);
++	/* Wait for tHIReset (10 ms) to complete */
++	usleep_range(10000, 20000);
++}
++
+ static struct tb *nhi_select_cm(struct tb_nhi *nhi)
+ {
+ 	struct tb *tb;
+@@ -1215,6 +1296,9 @@ int nhi_probe(struct tb_nhi *nhi)
+ 	if (!nhi->ops->init_interrupts)
+ 		return dev_err_probe(dev, -EINVAL, "missing required NHI ops\n");
+ 
++	if (!nhi->ring_layout)
++		nhi->ring_layout = &nhi_default_ring_layout;
++
+ 	nhi->hop_count = ioread32(nhi->iobase + REG_CAPS) & 0x3ff;
+ 	dev_dbg(dev, "total paths: %d\n", nhi->hop_count);
+ 
+diff --git a/drivers/thunderbolt/nhi.h b/drivers/thunderbolt/nhi.h
+index d488ead..afd9a11 100644
+--- a/drivers/thunderbolt/nhi.h
++++ b/drivers/thunderbolt/nhi.h
+@@ -36,8 +36,28 @@ irqreturn_t nhi_msi(int irq, void *data);
+ irqreturn_t ring_msix(int irq, void *data);
+ int nhi_probe(struct tb_nhi *nhi);
+ void nhi_shutdown(struct tb_nhi *nhi);
++void nhi_reset_interface(struct tb_nhi *nhi);
++
+ extern const struct dev_pm_ops nhi_pm_ops;
+ 
++/**
++ * struct tb_nhi_ring_layout - Layout of the ring registers in the NHI MMIO space
++ * @tx_desc_base: Offset of the descriptor registers of the first TX ring
++ * @rx_desc_base: Offset of the descriptor registers of the first RX ring
++ * @desc_stride: Stride between the descriptor registers of neighboring rings
++ * @tx_options_base: Offset of the options registers of the first TX ring
++ * @rx_options_base: Offset of the options registers of the first RX ring
++ * @options_stride: Stride between the options registers of neighboring rings
++ */
++struct tb_nhi_ring_layout {
++	u32 tx_desc_base;
++	u32 rx_desc_base;
++	u32 desc_stride;
++	u32 tx_options_base;
++	u32 rx_options_base;
++	u32 options_stride;
++};
++
+ /**
+  * struct tb_nhi_ops - NHI specific optional operations
+  * @init: NHI specific initialization
+@@ -50,8 +70,18 @@ extern const struct dev_pm_ops nhi_pm_ops;
+  * @post_nvm_auth: hook to run after Thunderbolt 3 NVM authentication
+  * @request_ring_irq: NHI specific interrupt retrieval hook
+  * @release_ring_irq: NHI specific interrupt release hook
++ * @ring_interrupt_active: NHI specific hook to activate/deactivate the
++ *			   interrupt of a single ring. If not set the
++ *			   standard USB4 NHI registers are used.
++ * @ring_interrupt_mask: NHI specific hook to mask/unmask the interrupt of a
++ *			 single ring. If not set the standard USB4 NHI
++ *			 registers are used.
++ * @ring_configure: NHI specific hook to program the ring options registers
++ *		    and enable the ring with the given flags. If not set
++ *		    the standard USB4 NHI registers are used.
+  * @is_present: Whether the device is currently present on the parent bus
+  * @init_interrupts: NHI specific interrupt initialization hook
++ * @reset_interface: Resets the host interface
+  */
+ struct tb_nhi_ops {
+ 	int (*init)(struct tb_nhi *nhi);
+@@ -64,8 +94,12 @@ struct tb_nhi_ops {
+ 	void (*post_nvm_auth)(struct tb_nhi *nhi);
+ 	int (*request_ring_irq)(struct tb_ring *ring, bool no_suspend);
+ 	void (*release_ring_irq)(struct tb_ring *ring);
++	void (*ring_interrupt_active)(struct tb_ring *ring, bool active);
++	void (*ring_interrupt_mask)(struct tb_ring *ring, bool mask);
++	void (*ring_configure)(struct tb_ring *ring, u32 flags, u32 e2e_flags);
+ 	bool (*is_present)(struct tb_nhi *nhi);
+ 	int (*init_interrupts)(struct tb_nhi *nhi);
++	void (*reset_interface)(struct tb_nhi *nhi);
+ };
+ 
+ /*
+@@ -116,11 +150,26 @@ struct tb_nhi_ops {
+ #define PCI_DEVICE_ID_INTEL_PTL_P_NHI0			0xe433
+ #define PCI_DEVICE_ID_INTEL_PTL_P_NHI1			0xe434
+ 
++#define PCI_DEVICE_ID_AMD_1AH_M60H_NHI0			0x1120
++#define PCI_DEVICE_ID_AMD_1AH_M60H_NHI1			0x1121
++#define PCI_DEVICE_ID_AMD_1AH_M68H_NHI0			0x113b
++#define PCI_DEVICE_ID_AMD_1AH_M68H_NHI1			0x113c
++#define PCI_DEVICE_ID_AMD_1AH_M80H_NHI0			0x1155
++#define PCI_DEVICE_ID_AMD_1AH_M80H_NHI1			0x1158
++#define PCI_DEVICE_ID_AMD_1AH_M80H_NHI2			0x1159
++#define PCI_DEVICE_ID_AMD_1AH_M24H_NHI0			0x151c
++#define PCI_DEVICE_ID_AMD_1AH_M24H_NHI1			0x151d
++#define PCI_DEVICE_ID_AMD_1AH_M70H_NHI0			0x158d
++#define PCI_DEVICE_ID_AMD_1AH_M70H_NHI1			0x158e
++
+ #define PCI_CLASS_SERIAL_USB_USB4			0x0c0340
+ 
+ /* Host interface quirks */
+-#define QUIRK_AUTO_CLEAR_INT	BIT(0)
+-#define QUIRK_E2E		BIT(1)
++#define QUIRK_AUTO_CLEAR_INT				BIT(0)
++#define QUIRK_E2E					BIT(1)
++#define QUIRK_RESET_DMA_ON_TEARDOWN			BIT(2)
++#define QUIRK_NO_DMA_PORT				BIT(3)
++#define QUIRK_NO_USB3_BW_ALLOC				BIT(4)
+ 
+ /*
+  * Minimal number of vectors when we use MSI-X. Two for control channel
+diff --git a/drivers/thunderbolt/nhi_regs.h b/drivers/thunderbolt/nhi_regs.h
+index d6a197f..99df60b 100644
+--- a/drivers/thunderbolt/nhi_regs.h
++++ b/drivers/thunderbolt/nhi_regs.h
+@@ -115,6 +115,10 @@ struct ring_desc {
+ #define REG_CAPS_VERSION_MASK		GENMASK(23, 16)
+ #define REG_CAPS_VERSION_2		0x40
+ 
++/* Host Interface Reset - resets TX/RX rings and E2E flow control counters */
++#define REG_HOST_INTERFACE_RESET	0x39858
++#define REG_HOST_INTERFACE_RESET_RST	BIT(0)
++
+ #define REG_DMA_MISC			0x39864
+ #define REG_DMA_MISC_INT_AUTO_CLEAR     BIT(2)
+ #define REG_DMA_MISC_DISABLE_AUTO_CLEAR	BIT(17)
+diff --git a/drivers/thunderbolt/pci.c b/drivers/thunderbolt/pci.c
+index 8462ccb..9933372 100644
+--- a/drivers/thunderbolt/pci.c
++++ b/drivers/thunderbolt/pci.c
+@@ -62,6 +62,27 @@ static void nhi_pci_check_quirks(struct tb_nhi_pci *nhi_pci)
+ 			nhi->quirks |= QUIRK_E2E;
+ 			break;
+ 		}
++	} else if (pdev->vendor == PCI_VENDOR_ID_AMD) {
++		switch (pdev->device) {
++		case PCI_DEVICE_ID_AMD_1AH_M60H_NHI0:
++		case PCI_DEVICE_ID_AMD_1AH_M60H_NHI1:
++		case PCI_DEVICE_ID_AMD_1AH_M68H_NHI0:
++		case PCI_DEVICE_ID_AMD_1AH_M68H_NHI1:
++		case PCI_DEVICE_ID_AMD_1AH_M80H_NHI0:
++		case PCI_DEVICE_ID_AMD_1AH_M80H_NHI1:
++		case PCI_DEVICE_ID_AMD_1AH_M80H_NHI2:
++		case PCI_DEVICE_ID_AMD_1AH_M24H_NHI0:
++		case PCI_DEVICE_ID_AMD_1AH_M24H_NHI1:
++		case PCI_DEVICE_ID_AMD_1AH_M70H_NHI0:
++		case PCI_DEVICE_ID_AMD_1AH_M70H_NHI1:
++			/*
++			 * These AMD hosts may hang the Tx ring when the
++			 * DMA paths are torn down so they need the host
++			 * interface reset after each teardown.
++			 */
++			nhi->quirks |= QUIRK_RESET_DMA_ON_TEARDOWN;
++			break;
++		}
+ 	}
+ }
+ 
+@@ -258,6 +279,7 @@ static const struct tb_nhi_ops pci_nhi_default_ops = {
+ 	.shutdown = nhi_pci_release_irq,
+ 	.is_present = nhi_pci_is_present,
+ 	.init_interrupts = nhi_pci_init_msi,
++	.reset_interface = nhi_reset_interface,
+ };
+ 
+ /* Ice Lake specific NHI operations */
+@@ -441,6 +463,7 @@ static const struct tb_nhi_ops icl_nhi_ops = {
+ 	.release_ring_irq = nhi_pci_ring_release_msix,
+ 	.is_present = nhi_pci_is_present,
+ 	.init_interrupts = nhi_pci_init_msi,
++	.reset_interface = nhi_reset_interface,
+ };
+ 
+ static int nhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+diff --git a/drivers/thunderbolt/switch.c b/drivers/thunderbolt/switch.c
+index cf571a7..788c3a6 100644
+--- a/drivers/thunderbolt/switch.c
++++ b/drivers/thunderbolt/switch.c
+@@ -627,6 +627,7 @@ int tb_port_unlock(struct tb_port *port)
+ 		return usb4_port_unlock(port);
+ 	return 0;
+ }
++EXPORT_SYMBOL_FOR_MODULES(tb_port_unlock, "thunderbolt_apple");
+ 
+ static int __tb_port_enable(struct tb_port *port, bool enable)
+ {
+@@ -2699,9 +2700,11 @@ static int tb_switch_set_uuid(struct tb_switch *sw)
+ 		return 0;
+ 
+ 	if (tb_switch_is_usb4(sw)) {
+-		ret = usb4_switch_read_uid(sw, &sw->uid);
+-		if (ret)
+-			return ret;
++		if (tb_route(sw) || !sw->uid) {
++			ret = usb4_switch_read_uid(sw, &sw->uid);
++			if (ret)
++				return ret;
++		}
+ 		uid = true;
+ 	} else {
+ 		/*
+@@ -3322,10 +3325,12 @@ int tb_switch_add(struct tb_switch *sw)
+ 	 * to the userspace. NVM can be accessed through DMA
+ 	 * configuration based mailbox.
+ 	 */
+-	ret = tb_switch_add_dma_port(sw);
+-	if (ret) {
+-		dev_err(&sw->dev, "failed to add DMA port\n");
+-		return ret;
++	if (!sw->no_dma_port) {
++		ret = tb_switch_add_dma_port(sw);
++		if (ret) {
++			dev_err(&sw->dev, "failed to add DMA port\n");
++			return ret;
++		}
+ 	}
+ 
+ 	ret = tb_switch_nvm_init(sw);
+diff --git a/drivers/thunderbolt/tb.c b/drivers/thunderbolt/tb.c
+index 4e5d0578..a3640e2 100644
+--- a/drivers/thunderbolt/tb.c
++++ b/drivers/thunderbolt/tb.c
+@@ -6,6 +6,7 @@
+  * Copyright (C) 2019, Intel Corporation
+  */
+ 
++#include <linux/export.h>
+ #include <linux/slab.h>
+ #include <linux/errno.h>
+ #include <linux/delay.h>
+@@ -15,6 +16,7 @@
+ #include "tb.h"
+ #include "tb_regs.h"
+ #include "tunnel.h"
++#include "nhi.h"
+ 
+ #define TB_TIMEOUT		100	/* ms */
+ #define TB_RELEASE_BW_TIMEOUT	10000	/* ms */
+@@ -89,7 +91,7 @@ static void tb_dp_resource_unavailable(struct tb *tb, struct tb_port *port,
+ 				       const char *reason);
+ static void tb_queue_dp_bandwidth_request(struct tb *tb, u64 route, u8 port,
+ 					  int retry, unsigned long delay);
+-static void tb_dp_tunnel_active(struct tb_tunnel *tunnel, void *data);
++static void tb_dp_tunnel_active(struct tb_tunnel *tunnel);
+ 
+ static void tb_queue_hotplug(struct tb *tb, u64 route, u8 port, bool unplug)
+ {
+@@ -387,7 +389,7 @@ static void tb_switch_discover_tunnels(struct tb_switch *sw,
+ 		switch (port->config.type) {
+ 		case TB_TYPE_DP_HDMI_IN:
+ 			tunnel = tb_tunnel_discover_dp(tb, port, alloc_hopids,
+-						       tb_dp_tunnel_active, tb);
++						       tb_dp_tunnel_active);
+ 			tb_increase_tmu_accuracy(tunnel);
+ 			break;
+ 
+@@ -1905,11 +1907,11 @@ static struct tb_port *tb_find_dp_out(struct tb *tb, struct tb_port *in)
+ 	return NULL;
+ }
+ 
+-static void tb_dp_tunnel_active(struct tb_tunnel *tunnel, void *data)
++static void tb_dp_tunnel_active(struct tb_tunnel *tunnel)
+ {
+ 	struct tb_port *in = tunnel->src_port;
+ 	struct tb_port *out = tunnel->dst_port;
+-	struct tb *tb = data;
++	struct tb *tb = tunnel->tb;
+ 
+ 	mutex_lock(&tb->lock);
+ 
+@@ -2038,7 +2040,7 @@ static void tb_tunnel_one_dp(struct tb *tb, struct tb_port *in,
+ 	       available_up, available_down);
+ 
+ 	tunnel = tb_tunnel_alloc_dp(tb, in, out, link_nr, available_up,
+-				    available_down, tb_dp_tunnel_active, tb);
++				    available_down, tb_dp_tunnel_active);
+ 	if (!tunnel) {
+ 		tb_port_dbg(out, "could not allocate DP tunnel\n");
+ 		goto err_reclaim_usb;
+@@ -2967,6 +2969,8 @@ static void tb_stop(struct tb *tb)
+ 		if (tb_tunnel_is_dma(tunnel) ||
+ 		    (tb_tunnel_is_dp(tunnel) && !tb_tunnel_is_active(tunnel)))
+ 			tb_tunnel_deactivate(tunnel);
++		else if (tb_tunnel_is_dp(tunnel) && !tb_tunnel_is_active(tunnel))
++			tb_tunnel_deactivate(tunnel);
+ 		tb_tunnel_put(tunnel);
+ 	}
+ 	/*
+@@ -3047,6 +3051,21 @@ static int tb_start(struct tb *tb, bool reset)
+ 	/* All USB4 routers support runtime PM */
+ 	tb->root_switch->rpm = tb_switch_is_usb4(tb->root_switch);
+ 
++	/*
++	 * Apple Silicon machines have a separate, proprietary mechanism for
++	 * loading and updating firmware. Skip the DMA port initialization on
++	 * these machines.
++	 */
++	tb->root_switch->no_dma_port = tb->nhi->quirks & QUIRK_NO_DMA_PORT;
++
++	/*
++	 * Apple Silicon host routers do not implement the USB3 bandwidth
++	 * allocation registers: the CMR/HCA handshake is never acked and
++	 * times out. Bandwidth for USB3 tunnels is only booked in software
++	 * on these machines.
++	 */
++	tb->root_switch->no_usb3_bw_alloc = tb->nhi->quirks & QUIRK_NO_USB3_BW_ALLOC;
++
+ 	ret = tb_switch_configure(tb->root_switch);
+ 	if (ret) {
+ 		tb_switch_put(tb->root_switch);
+@@ -3437,3 +3456,4 @@ struct tb *tb_probe(struct tb_nhi *nhi)
+ 
+ 	return tb;
+ }
++EXPORT_SYMBOL_FOR_MODULES(tb_probe, "thunderbolt_apple");
+diff --git a/drivers/thunderbolt/tb.h b/drivers/thunderbolt/tb.h
+index 5b3bf28..7fd0c15 100644
+--- a/drivers/thunderbolt/tb.h
++++ b/drivers/thunderbolt/tb.h
+@@ -139,6 +139,9 @@ struct tb_switch_tmu {
+  * @drom: DROM of the switch (%NULL if not found)
+  * @nvm: Pointer to the NVM if the switch has one (%NULL otherwise)
+  * @no_nvm_upgrade: Prevent NVM upgrade of this switch
++ * @no_dma_port: Prevent adding the DMA port of this switch
++ * @no_usb3_bw_alloc: Host router does not implement the USB3 bandwidth
++ *		      allocation registers (ADP_USB3_CS_1..4)
+  * @safe_mode: The switch is in safe-mode
+  * @boot: Whether the switch was already authorized on boot or not
+  * @rpm: The switch supports runtime PM
+@@ -194,6 +197,8 @@ struct tb_switch {
+ 	u8 *drom;
+ 	struct tb_nvm *nvm;
+ 	bool no_nvm_upgrade;
++	bool no_dma_port;
++	bool no_usb3_bw_alloc;
+ 	bool safe_mode;
+ 	bool boot;
+ 	bool rpm;
+diff --git a/drivers/thunderbolt/test.c b/drivers/thunderbolt/test.c
+index c8c648f..a1f9dbb 100644
+--- a/drivers/thunderbolt/test.c
++++ b/drivers/thunderbolt/test.c
+@@ -1407,7 +1407,7 @@ static void tb_test_tunnel_pcie(struct kunit *test)
+ 	tb_tunnel_put(tunnel1);
+ }
+ 
+-static void tb_test_dp_tunnel_active(struct tb_tunnel *tunnel, void *data)
++static void tb_test_dp_tunnel_active(struct tb_tunnel *tunnel)
+ {
+ }
+ 
+@@ -1432,7 +1432,7 @@ static void tb_test_tunnel_dp(struct kunit *test)
+ 	out = &dev->ports[13];
+ 
+ 	tunnel = tb_tunnel_alloc_dp(NULL, in, out, 1, 0, 0,
+-				    tb_test_dp_tunnel_active, NULL);
++				    tb_test_dp_tunnel_active);
+ 	KUNIT_ASSERT_NOT_NULL(test, tunnel);
+ 	KUNIT_EXPECT_EQ(test, tunnel->type, TB_TUNNEL_DP);
+ 	KUNIT_EXPECT_PTR_EQ(test, tunnel->src_port, in);
+@@ -1479,7 +1479,7 @@ static void tb_test_tunnel_dp_chain(struct kunit *test)
+ 	out = &dev4->ports[14];
+ 
+ 	tunnel = tb_tunnel_alloc_dp(NULL, in, out, 1, 0, 0,
+-				    tb_test_dp_tunnel_active, NULL);
++				    tb_test_dp_tunnel_active);
+ 	KUNIT_ASSERT_NOT_NULL(test, tunnel);
+ 	KUNIT_EXPECT_EQ(test, tunnel->type, TB_TUNNEL_DP);
+ 	KUNIT_EXPECT_PTR_EQ(test, tunnel->src_port, in);
+@@ -1530,7 +1530,7 @@ static void tb_test_tunnel_dp_tree(struct kunit *test)
+ 	out = &dev5->ports[13];
+ 
+ 	tunnel = tb_tunnel_alloc_dp(NULL, in, out, 1, 0, 0,
+-				    tb_test_dp_tunnel_active, NULL);
++				    tb_test_dp_tunnel_active);
+ 	KUNIT_ASSERT_NOT_NULL(test, tunnel);
+ 	KUNIT_EXPECT_EQ(test, tunnel->type, TB_TUNNEL_DP);
+ 	KUNIT_EXPECT_PTR_EQ(test, tunnel->src_port, in);
+@@ -1596,7 +1596,7 @@ static void tb_test_tunnel_dp_max_length(struct kunit *test)
+ 	out = &dev12->ports[13];
+ 
+ 	tunnel = tb_tunnel_alloc_dp(NULL, in, out, 1, 0, 0,
+-				    tb_test_dp_tunnel_active, NULL);
++				    tb_test_dp_tunnel_active);
+ 	KUNIT_ASSERT_NOT_NULL(test, tunnel);
+ 	KUNIT_EXPECT_EQ(test, tunnel->type, TB_TUNNEL_DP);
+ 	KUNIT_EXPECT_PTR_EQ(test, tunnel->src_port, in);
+@@ -1667,7 +1667,7 @@ static void tb_test_tunnel_3dp(struct kunit *test)
+ 	out3 = &dev4->ports[14];
+ 
+ 	tunnel1 = tb_tunnel_alloc_dp(NULL, in1, out1, 1, 0, 0,
+-				     tb_test_dp_tunnel_active, NULL);
++				     tb_test_dp_tunnel_active);
+ 	KUNIT_ASSERT_TRUE(test, tunnel1 != NULL);
+ 	KUNIT_EXPECT_EQ(test, tunnel1->type, TB_TUNNEL_DP);
+ 	KUNIT_EXPECT_PTR_EQ(test, tunnel1->src_port, in1);
+@@ -1676,7 +1676,7 @@ static void tb_test_tunnel_3dp(struct kunit *test)
+ 	KUNIT_ASSERT_EQ(test, tunnel1->paths[0]->path_length, 3);
+ 
+ 	tunnel2 = tb_tunnel_alloc_dp(NULL, in2, out2, 1, 0, 0,
+-				     tb_test_dp_tunnel_active, NULL);
++				     tb_test_dp_tunnel_active);
+ 	KUNIT_ASSERT_TRUE(test, tunnel2 != NULL);
+ 	KUNIT_EXPECT_EQ(test, tunnel2->type, TB_TUNNEL_DP);
+ 	KUNIT_EXPECT_PTR_EQ(test, tunnel2->src_port, in2);
+@@ -1685,7 +1685,7 @@ static void tb_test_tunnel_3dp(struct kunit *test)
+ 	KUNIT_ASSERT_EQ(test, tunnel2->paths[0]->path_length, 4);
+ 
+ 	tunnel3 = tb_tunnel_alloc_dp(NULL, in3, out3, 1, 0, 0,
+-				     tb_test_dp_tunnel_active, NULL);
++				     tb_test_dp_tunnel_active);
+ 	KUNIT_ASSERT_TRUE(test, tunnel3 != NULL);
+ 	KUNIT_EXPECT_EQ(test, tunnel3->type, TB_TUNNEL_DP);
+ 	KUNIT_EXPECT_PTR_EQ(test, tunnel3->src_port, in3);
+@@ -1784,7 +1784,7 @@ static void tb_test_tunnel_port_on_path(struct kunit *test)
+ 	out = &dev5->ports[13];
+ 
+ 	dp_tunnel = tb_tunnel_alloc_dp(NULL, in, out, 1, 0, 0,
+-				       tb_test_dp_tunnel_active, NULL);
++				       tb_test_dp_tunnel_active);
+ 	KUNIT_ASSERT_NOT_NULL(test, dp_tunnel);
+ 
+ 	KUNIT_EXPECT_TRUE(test, tb_tunnel_port_on_path(dp_tunnel, in));
+@@ -2217,7 +2217,7 @@ static void tb_test_credit_alloc_dp(struct kunit *test)
+ 	out = &dev->ports[14];
+ 
+ 	tunnel = tb_tunnel_alloc_dp(NULL, in, out, 1, 0, 0,
+-				    tb_test_dp_tunnel_active, NULL);
++				    tb_test_dp_tunnel_active);
+ 	KUNIT_ASSERT_NOT_NULL(test, tunnel);
+ 	KUNIT_ASSERT_EQ(test, tunnel->npaths, (size_t)3);
+ 
+@@ -2454,7 +2454,7 @@ static struct tb_tunnel *TB_TEST_DP_TUNNEL1(struct kunit *test,
+ 	in = &host->ports[5];
+ 	out = &dev->ports[13];
+ 	dp_tunnel1 = tb_tunnel_alloc_dp(NULL, in, out, 1, 0, 0,
+-					tb_test_dp_tunnel_active, NULL);
++					tb_test_dp_tunnel_active);
+ 	KUNIT_ASSERT_NOT_NULL(test, dp_tunnel1);
+ 	KUNIT_ASSERT_EQ(test, dp_tunnel1->npaths, (size_t)3);
+ 
+@@ -2492,7 +2492,7 @@ static struct tb_tunnel *TB_TEST_DP_TUNNEL2(struct kunit *test,
+ 	in = &host->ports[6];
+ 	out = &dev->ports[14];
+ 	dp_tunnel2 = tb_tunnel_alloc_dp(NULL, in, out, 1, 0, 0,
+-					tb_test_dp_tunnel_active, NULL);
++					tb_test_dp_tunnel_active);
+ 	KUNIT_ASSERT_NOT_NULL(test, dp_tunnel2);
+ 	KUNIT_ASSERT_EQ(test, dp_tunnel2->npaths, (size_t)3);
+ 
+diff --git a/drivers/thunderbolt/tunnel.c b/drivers/thunderbolt/tunnel.c
+index ffd2d04..90ae4d2 100644
+--- a/drivers/thunderbolt/tunnel.c
++++ b/drivers/thunderbolt/tunnel.c
+@@ -1116,7 +1116,7 @@ static void tb_dp_dprx_work(struct work_struct *work)
+ 	}
+ 	mutex_unlock(&tb->lock);
+ 
+-	tunnel->callback(tunnel, tunnel->callback_data);
++	tunnel->callback(tunnel);
+ 	tb_tunnel_put(tunnel);
+ 	tb_domain_put(tb);
+ }
+@@ -1592,7 +1592,6 @@ static void tb_dp_dump(struct tb_tunnel *tunnel)
+  * @alloc_hopid: Allocate HopIDs from visited ports
+  * @callback: Callback that is called when the DP tunnel is fully
+  *	      activated (or there is an error)
+- * @callback_data: Data for @callback
+  *
+  * If @in adapter is active, follows the tunnel to the DP out adapter
+  * and back. Returns the discovered tunnel or %NULL if there was no
+@@ -1602,8 +1601,7 @@ static void tb_dp_dump(struct tb_tunnel *tunnel)
+  */
+ struct tb_tunnel *tb_tunnel_discover_dp(struct tb *tb, struct tb_port *in,
+ 					bool alloc_hopid,
+-					void (*callback)(struct tb_tunnel *, void *),
+-					void *callback_data)
++					void (*callback)(struct tb_tunnel *))
+ {
+ 	struct tb_tunnel *tunnel;
+ 	struct tb_port *port;
+@@ -1628,7 +1626,6 @@ struct tb_tunnel *tb_tunnel_discover_dp(struct tb *tb, struct tb_port *in,
+ 	tunnel->consumed_bandwidth = tb_dp_consumed_bandwidth;
+ 	tunnel->src_port = in;
+ 	tunnel->callback = callback;
+-	tunnel->callback_data = callback_data;
+ 	INIT_DELAYED_WORK(&tunnel->dprx_work, tb_dp_dprx_work);
+ 
+ 	path = tb_path_discover(in, TB_DP_VIDEO_HOPID, NULL, -1,
+@@ -1699,7 +1696,6 @@ struct tb_tunnel *tb_tunnel_discover_dp(struct tb *tb, struct tb_port *in,
+  *	      %0 if no available bandwidth.
+  * @callback: Callback that is called when the DP tunnel is fully
+  *	      activated (or there is an error)
+- * @callback_data: Data for @callback
+  *
+  * Allocates a tunnel between @in and @out that is capable of tunneling
+  * Display Port traffic. The @callback is called after tb_tunnel_activate()
+@@ -1713,8 +1709,7 @@ struct tb_tunnel *tb_tunnel_discover_dp(struct tb *tb, struct tb_port *in,
+ struct tb_tunnel *tb_tunnel_alloc_dp(struct tb *tb, struct tb_port *in,
+ 				     struct tb_port *out, int link_nr,
+ 				     int max_up, int max_down,
+-				     void (*callback)(struct tb_tunnel *, void *),
+-				     void *callback_data)
++				     void (*callback)(struct tb_tunnel *))
+ {
+ 	struct tb_tunnel *tunnel;
+ 	struct tb_path **paths;
+@@ -1740,7 +1735,6 @@ struct tb_tunnel *tb_tunnel_alloc_dp(struct tb *tb, struct tb_port *in,
+ 	tunnel->max_up = max_up;
+ 	tunnel->max_down = max_down;
+ 	tunnel->callback = callback;
+-	tunnel->callback_data = callback_data;
+ 	INIT_DELAYED_WORK(&tunnel->dprx_work, tb_dp_dprx_work);
+ 
+ 	paths = tunnel->paths;
+@@ -2288,24 +2282,40 @@ struct tb_tunnel *tb_tunnel_discover_usb3(struct tb *tb, struct tb_port *down,
+ 	if (!tb_route(down->sw)) {
+ 		int ret;
+ 
+-		/*
+-		 * Read the initial bandwidth allocation for the first
+-		 * hop tunnel.
+-		 */
+-		ret = usb4_usb3_port_allocated_bandwidth(down,
+-			&tunnel->allocated_up, &tunnel->allocated_down);
+-		if (ret)
+-			goto err_deactivate;
++		tunnel->consumed_bandwidth = tb_usb3_consumed_bandwidth;
++
++		if (down->sw->no_usb3_bw_alloc) {
++			/*
++			 * The host router does not implement the bandwidth
++			 * allocation registers and nothing can be read back
++			 * here. Book 90% of the maximum link rate in software
++			 * instead.
++			 */
++			ret = tb_usb3_max_link_rate(tunnel->dst_port, down);
++			if (ret < 0)
++				goto err_deactivate;
++
++			tunnel->allocated_up = ret * 90 / 100;
++			tunnel->allocated_down = tunnel->allocated_up;
++		} else {
++			/*
++			 * Read the initial bandwidth allocation for the first
++			 * hop tunnel.
++			 */
++			ret = usb4_usb3_port_allocated_bandwidth(down,
++				&tunnel->allocated_up, &tunnel->allocated_down);
++			if (ret)
++				goto err_deactivate;
++
++			tunnel->pre_activate = tb_usb3_pre_activate;
++			tunnel->release_unused_bandwidth =
++				tb_usb3_release_unused_bandwidth;
++			tunnel->reclaim_available_bandwidth =
++				tb_usb3_reclaim_available_bandwidth;
++		}
+ 
+ 		tb_tunnel_dbg(tunnel, "currently allocated bandwidth %d/%d Mb/s\n",
+ 			      tunnel->allocated_up, tunnel->allocated_down);
+-
+-		tunnel->pre_activate = tb_usb3_pre_activate;
+-		tunnel->consumed_bandwidth = tb_usb3_consumed_bandwidth;
+-		tunnel->release_unused_bandwidth =
+-			tb_usb3_release_unused_bandwidth;
+-		tunnel->reclaim_available_bandwidth =
+-			tb_usb3_reclaim_available_bandwidth;
+ 	}
+ 
+ 	tb_tunnel_set_active(tunnel, true);
+@@ -2386,12 +2396,15 @@ struct tb_tunnel *tb_tunnel_alloc_usb3(struct tb *tb, struct tb_port *up,
+ 		tunnel->allocated_up = min(max_rate, max_up);
+ 		tunnel->allocated_down = min(max_rate, max_down);
+ 
+-		tunnel->pre_activate = tb_usb3_pre_activate;
+ 		tunnel->consumed_bandwidth = tb_usb3_consumed_bandwidth;
+-		tunnel->release_unused_bandwidth =
+-			tb_usb3_release_unused_bandwidth;
+-		tunnel->reclaim_available_bandwidth =
+-			tb_usb3_reclaim_available_bandwidth;
++
++		if (!down->sw->no_usb3_bw_alloc) {
++			tunnel->pre_activate = tb_usb3_pre_activate;
++			tunnel->release_unused_bandwidth =
++				tb_usb3_release_unused_bandwidth;
++			tunnel->reclaim_available_bandwidth =
++				tb_usb3_reclaim_available_bandwidth;
++		}
+ 	}
+ 
+ 	return tunnel;
+diff --git a/drivers/thunderbolt/tunnel.h b/drivers/thunderbolt/tunnel.h
+index 7d1d255..28f49f7 100644
+--- a/drivers/thunderbolt/tunnel.h
++++ b/drivers/thunderbolt/tunnel.h
+@@ -67,7 +67,6 @@ enum tb_tunnel_state {
+  * @dprx_timeout: If set DPRX capabilities read poll work will timeout after this passes
+  * @dprx_work: Worker that is scheduled to poll completion of DPRX capabilities read
+  * @callback: Callback called when DP tunnel is fully activated
+- * @callback_data: Data for @callback
+  * @paths: All paths required by the tunnel
+  */
+ struct tb_tunnel {
+@@ -104,8 +103,7 @@ struct tb_tunnel {
+ 	bool dprx_canceled;
+ 	ktime_t dprx_timeout;
+ 	struct delayed_work dprx_work;
+-	void (*callback)(struct tb_tunnel *tunnel, void *data);
+-	void *callback_data;
++	void (*callback)(struct tb_tunnel *tunnel);
+ 
+ 	struct tb_path *paths[] __counted_by(npaths);
+ };
+@@ -118,13 +116,11 @@ bool tb_tunnel_reserved_pci(struct tb_port *port, int *reserved_up,
+ 			    int *reserved_down);
+ struct tb_tunnel *tb_tunnel_discover_dp(struct tb *tb, struct tb_port *in,
+ 					bool alloc_hopid,
+-					void (*callback)(struct tb_tunnel *, void *),
+-					void *callback_data);
++					void (*callback)(struct tb_tunnel *));
+ struct tb_tunnel *tb_tunnel_alloc_dp(struct tb *tb, struct tb_port *in,
+ 				     struct tb_port *out, int link_nr,
+ 				     int max_up, int max_down,
+-				     void (*callback)(struct tb_tunnel *, void *),
+-				     void *callback_data);
++				     void (*callback)(struct tb_tunnel *));
+ struct tb_tunnel *tb_tunnel_alloc_dma(struct tb *tb, struct tb_port *nhi,
+ 				      struct tb_port *dst, int transmit_path,
+ 				      int transmit_ring, int receive_path,
+diff --git a/include/linux/thunderbolt.h b/include/linux/thunderbolt.h
+index b62dfa5..2efeb03 100644
+--- a/include/linux/thunderbolt.h
++++ b/include/linux/thunderbolt.h
+@@ -504,6 +504,8 @@ void tb_service_properties_changed(struct tb_service *svc);
+  *	  interrupt_work when dispatching interrupts to individual rings.
+  * @dev: Device associated with this NHI instance
+  * @ops: NHI specific optional ops
++ * @ring_layout: Layout of the ring registers inside @iobase. If not set
++ *		 the default layout from the USB4 specification is used.
+  * @iobase: MMIO space of the NHI
+  * @tx_rings: All Tx rings available on this host controller
+  * @rx_rings: All Rx rings available on this host controller
+@@ -525,6 +527,7 @@ struct tb_nhi {
+ 	spinlock_t lock;
+ 	struct device *dev;
+ 	const struct tb_nhi_ops *ops;
++	const struct tb_nhi_ring_layout *ring_layout;
+ 	void __iomem *iobase;
+ 	struct tb_ring **tx_rings;
+ 	struct tb_ring **rx_rings;

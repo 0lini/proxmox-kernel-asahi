@@ -208,6 +208,14 @@ $(STAMPS)/install: $(STAMPS)/compile $(STAMPS)/modules-compile debian/SOURCE
 	install -m 644 $(MODULES)/zfs.ko $(MODULES)/spl.ko debian/$(PMX_KERNEL_PKG)/usr/lib/modules/$(KVNAME)/zfs
 	# remove firmware
 	rm -rf debian/$(PMX_KERNEL_PKG)/lib/firmware debian/$(PMX_KERNEL_PKG)/usr/lib/firmware
+ifneq ($(KERNEL_DTB_VENDORS),)
+	# device trees, in the Debian location that m1n1's update-m1n1 and flash-kernel read
+	set -e; for vendor in $(KERNEL_DTB_VENDORS); do \
+	    install -d -m 0755 debian/$(PMX_KERNEL_PKG)/usr/lib/linux-image-$(KVNAME)/$$vendor; \
+	    install -m 644 arch/$(KERNEL_BUILD_ARCH)/boot/dts/$$vendor/*.dtb \
+	        debian/$(PMX_KERNEL_PKG)/usr/lib/linux-image-$(KVNAME)/$$vendor/; \
+	done
+endif
 
 ifeq ($(filter pkg.proxmox-kernel.debug,$(DEB_BUILD_PROFILES)),)
 	echo "'pkg.proxmox-kernel.debug' build profile disabled, skipping -dbgsym creation"

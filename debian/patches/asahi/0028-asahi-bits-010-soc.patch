@@ -1,0 +1,441 @@
+From: Janne Grunau <j@jannau.net>
+Date: Sun, 20 Dec 2026 17:31:39 +0100
+Subject: asahi: bits/010-soc
+
+Squashed topic branch 'bits/010-soc' from asahi-7.3.10-1
+(merge commit 4ceb8db3ebf572170c77b962ad88880f08d59dca).
+---
+ .../bindings/power/apple,pmgr-pwrstate.yaml        |  12 ++
+ arch/arm64/Kconfig.platforms                       |   1 +
+ drivers/cpuidle/Kconfig.arm                        |   8 +
+ drivers/cpuidle/Makefile                           |   1 +
+ drivers/cpuidle/cpuidle-apple.c                    | 172 +++++++++++++++++++++
+ drivers/pmdomain/apple/pmgr-pwrstate.c             |  62 +++++++-
+ drivers/soc/apple/rtkit.c                          |  12 +-
+ drivers/soc/apple/tunable.c                        |   2 +
+ include/linux/soc/apple/rtkit.h                    |   7 +
+ 9 files changed, 265 insertions(+), 12 deletions(-)
+ create mode 100644 drivers/cpuidle/cpuidle-apple.c
+
+diff --git a/Documentation/devicetree/bindings/power/apple,pmgr-pwrstate.yaml b/Documentation/devicetree/bindings/power/apple,pmgr-pwrstate.yaml
+index 451f2a8..4e302d2 100644
+--- a/Documentation/devicetree/bindings/power/apple,pmgr-pwrstate.yaml
++++ b/Documentation/devicetree/bindings/power/apple,pmgr-pwrstate.yaml
+@@ -88,6 +88,18 @@ properties:
+     minimum: 0
+     maximum: 15
+ 
++  apple,force-disable:
++    description:
++      Forces this device to be disabled (bus access blocked) when the power
++      domain is powered down.
++    type: boolean
++
++  apple,force-reset:
++    description:
++      Forces a reset/error recovery of the power control logic when the power
++      domain is powered down.
++    type: boolean
++
+ required:
+   - compatible
+   - reg
+diff --git a/arch/arm64/Kconfig.platforms b/arch/arm64/Kconfig.platforms
+index d2acfac..76a6a0e 100644
+--- a/arch/arm64/Kconfig.platforms
++++ b/arch/arm64/Kconfig.platforms
+@@ -37,6 +37,7 @@ config ARCH_APPLE
+ 	bool "Apple Silicon SoC family"
+ 	select APPLE_AIC
+ 	select APPLE_PMGR_PWRSTATE if PM
++	select HAVE_SHARED_GPIOS
+ 	help
+ 	  This enables support for Apple's in-house ARM SoC family, such
+ 	  as the Apple M1.
+diff --git a/drivers/cpuidle/Kconfig.arm b/drivers/cpuidle/Kconfig.arm
+index b88b01a..e6be22a 100644
+--- a/drivers/cpuidle/Kconfig.arm
++++ b/drivers/cpuidle/Kconfig.arm
+@@ -130,3 +130,11 @@ config ARM_QCOM_SPM_CPUIDLE
+ 	  The Subsystem Power Manager (SPM) controls low power modes for the
+ 	  CPU and L2 cores. It interface with various system drivers to put
+ 	  the cores in low power modes.
++
++config ARM_APPLE_CPUIDLE
++	bool "Apple SoC CPU idle driver"
++	depends on ARM64
++	default ARCH_APPLE
++	select CPU_IDLE_MULTIPLE_DRIVERS
++	help
++	  Select this to enable cpuidle on Apple SoCs.
+diff --git a/drivers/cpuidle/Makefile b/drivers/cpuidle/Makefile
+index 88cbc2a..55025d6 100644
+--- a/drivers/cpuidle/Makefile
++++ b/drivers/cpuidle/Makefile
+@@ -29,6 +29,7 @@ obj-$(CONFIG_ARM_PSCI_CPUIDLE)		+= cpuidle-psci.o
+ obj-$(CONFIG_ARM_PSCI_CPUIDLE_DOMAIN)	+= cpuidle-psci-domain.o
+ obj-$(CONFIG_ARM_TEGRA_CPUIDLE)		+= cpuidle-tegra.o
+ obj-$(CONFIG_ARM_QCOM_SPM_CPUIDLE)	+= cpuidle-qcom-spm.o
++obj-$(CONFIG_ARM_APPLE_CPUIDLE)		+= cpuidle-apple.o
+ 
+ ###############################################################################
+ # MIPS drivers
+diff --git a/drivers/cpuidle/cpuidle-apple.c b/drivers/cpuidle/cpuidle-apple.c
+new file mode 100644
+index 0000000..3d2b804
+--- /dev/null
++++ b/drivers/cpuidle/cpuidle-apple.c
+@@ -0,0 +1,172 @@
++// SPDX-License-Identifier: GPL-2.0-only OR MIT
++/*
++ * Copyright The Asahi Linux Contributors
++ *
++ * CPU idle support for Apple SoCs
++ */
++
++#include <linux/init.h>
++#include <linux/cpuidle.h>
++#include <linux/cpu_pm.h>
++#include <linux/platform_device.h>
++#include <linux/of.h>
++#include <asm/cpuidle.h>
++
++enum idle_state {
++	STATE_WFI,
++	STATE_PWRDOWN,
++	STATE_COUNT
++};
++
++asm(
++	".pushsection .cpuidle.text, \"ax\"\n"
++	".type apple_cpu_deep_wfi, @function\n"
++	"apple_cpu_deep_wfi:\n"
++		"str x30, [sp, #-16]!\n"
++		"stp x28, x29, [sp, #-16]!\n"
++		"stp x26, x27, [sp, #-16]!\n"
++		"stp x24, x25, [sp, #-16]!\n"
++		"stp x22, x23, [sp, #-16]!\n"
++		"stp x20, x21, [sp, #-16]!\n"
++		"stp x18, x19, [sp, #-16]!\n"
++
++		"mrs x0, s3_5_c15_c5_0\n"
++		"orr x0, x0, #(3L << 24)\n"
++		"msr s3_5_c15_c5_0, x0\n"
++
++	"1:\n"
++		"dsb sy\n"
++		"wfi\n"
++
++		"mrs x0, ISR_EL1\n"
++		"cbz x0, 1b\n"
++
++		"mrs x0, s3_5_c15_c5_0\n"
++		"bic x0, x0, #(1L << 24)\n"
++		"msr s3_5_c15_c5_0, x0\n"
++
++		"ldp x18, x19, [sp], #16\n"
++		"ldp x20, x21, [sp], #16\n"
++		"ldp x22, x23, [sp], #16\n"
++		"ldp x24, x25, [sp], #16\n"
++		"ldp x26, x27, [sp], #16\n"
++		"ldp x28, x29, [sp], #16\n"
++		"ldr x30, [sp], #16\n"
++
++		"ret\n"
++	".popsection\n"
++);
++
++void apple_cpu_deep_wfi(void);
++
++static __cpuidle int apple_enter_wfi(struct cpuidle_device *dev, struct cpuidle_driver *drv, int index)
++{
++	cpu_do_idle();
++	return index;
++}
++
++static __cpuidle int apple_enter_idle(struct cpuidle_device *dev, struct cpuidle_driver *drv, int index)
++{
++	/*
++	 * Deep WFI will clobber FP state, among other things.
++	 * The CPU PM notifier will take care of saving that and anything else
++	 * that needs to be notified of the CPU powering down.
++	 */
++	if (cpu_pm_enter())
++		return -1;
++
++	ct_cpuidle_enter();
++
++	switch(index) {
++	case STATE_PWRDOWN:
++		apple_cpu_deep_wfi();
++		break;
++	default:
++		WARN_ON(1);
++		break;
++	}
++
++	ct_cpuidle_exit();
++
++	cpu_pm_exit();
++
++	return index;
++}
++
++static struct cpuidle_driver apple_idle_driver = {
++	.name = "apple_idle",
++	.owner = THIS_MODULE,
++	.states = {
++		[STATE_WFI] = {
++			.enter			= apple_enter_wfi,
++			.enter_s2idle		= apple_enter_wfi,
++			.exit_latency		= 1,
++			.target_residency	= 1,
++			.power_usage            = UINT_MAX,
++			.name			= "WFI",
++			.desc			= "CPU clock-gated",
++			.flags			= 0,
++		},
++		[STATE_PWRDOWN] = {
++			.enter			= apple_enter_idle,
++			.enter_s2idle		= apple_enter_idle,
++			.exit_latency		= 10,
++			.target_residency	= 10000,
++			.power_usage            = 0,
++			.name			= "CPU PD",
++			.desc			= "CPU/cluster powered down",
++			.flags			= CPUIDLE_FLAG_RCU_IDLE,
++		},
++	},
++	.safe_state_index = STATE_WFI,
++	.state_count = STATE_COUNT,
++};
++
++static int apple_cpuidle_probe(struct platform_device *pdev)
++{
++	return cpuidle_register(&apple_idle_driver, NULL);
++}
++
++static struct platform_driver apple_cpuidle_driver = {
++	.driver = {
++		.name = "cpuidle-apple",
++	},
++	.probe = apple_cpuidle_probe,
++};
++
++static int __init apple_cpuidle_init(void)
++{
++	struct platform_device *pdev;
++	int ret;
++
++	ret = platform_driver_register(&apple_cpuidle_driver);
++	if (ret)
++		return ret;
++
++	if (!of_machine_is_compatible("apple,arm-platform"))
++		return 0;
++
++	if (!(of_machine_is_compatible("apple,t8103") ||
++	      of_machine_is_compatible("apple,t8112") ||
++	      of_machine_is_compatible("apple,t8122") ||
++	      of_machine_is_compatible("apple,t6000") ||
++	      of_machine_is_compatible("apple,t6001") ||
++	      of_machine_is_compatible("apple,t6002") ||
++	      of_machine_is_compatible("apple,t6020") ||
++	      of_machine_is_compatible("apple,t6021") ||
++	      of_machine_is_compatible("apple,t6022") ||
++	      of_machine_is_compatible("apple,t6030") ||
++	      of_machine_is_compatible("apple,t6031") ||
++	      of_machine_is_compatible("apple,t6032") ||
++	      of_machine_is_compatible("apple,t6034")))
++		return 0;
++
++	pdev = platform_device_register_simple("cpuidle-apple", -1, NULL, 0);
++	if (IS_ERR(pdev)) {
++		platform_driver_unregister(&apple_cpuidle_driver);
++		return PTR_ERR(pdev);
++	}
++
++	return 0;
++}
++device_initcall(apple_cpuidle_init);
+diff --git a/drivers/pmdomain/apple/pmgr-pwrstate.c b/drivers/pmdomain/apple/pmgr-pwrstate.c
+index 82c33cf..52bf2bf 100644
+--- a/drivers/pmdomain/apple/pmgr-pwrstate.c
++++ b/drivers/pmdomain/apple/pmgr-pwrstate.c
+@@ -21,7 +21,8 @@
+ #define APPLE_PMGR_AUTO_ENABLE  BIT(28)
+ #define APPLE_PMGR_PS_AUTO      GENMASK(27, 24)
+ #define APPLE_PMGR_PS_MIN       GENMASK(19, 16)
+-#define APPLE_PMGR_PARENT_OFF   BIT(11)
++#define APPLE_PMGR_PS_RESET     BIT(12)
++#define APPLE_PMGR_BUSY         BIT(11)
+ #define APPLE_PMGR_DEV_DISABLE  BIT(10)
+ #define APPLE_PMGR_WAS_CLKGATED BIT(9)
+ #define APPLE_PMGR_WAS_PWRGATED BIT(8)
+@@ -44,6 +45,9 @@ struct apple_pmgr_ps {
+ 	struct regmap *regmap;
+ 	u32 offset;
+ 	u32 min_state;
++	bool force_disable;
++	bool force_reset;
++	bool externally_clocked;
+ };
+ 
+ #define genpd_to_apple_pmgr_ps(_genpd) container_of(_genpd, struct apple_pmgr_ps, genpd)
+@@ -53,7 +57,7 @@ static int apple_pmgr_ps_set(struct generic_pm_domain *genpd, u32 pstate, bool a
+ {
+ 	int ret;
+ 	struct apple_pmgr_ps *ps = genpd_to_apple_pmgr_ps(genpd);
+-	u32 reg;
++	u32 reg, cur;
+ 
+ 	ret = regmap_read(ps->regmap, ps->offset, &reg);
+ 	if (ret < 0)
+@@ -64,24 +68,57 @@ static int apple_pmgr_ps_set(struct generic_pm_domain *genpd, u32 pstate, bool a
+ 		dev_err(ps->dev, "PS %s: powering off with RESET active\n",
+ 			genpd->name);
+ 
+-	reg &= ~(APPLE_PMGR_AUTO_ENABLE | APPLE_PMGR_FLAGS | APPLE_PMGR_PS_TARGET);
++	if (pstate != APPLE_PMGR_PS_ACTIVE && (ps->force_disable || ps->force_reset)) {
++		u32 reg_pre = reg & ~(APPLE_PMGR_AUTO_ENABLE | APPLE_PMGR_FLAGS);
++
++		if (ps->force_disable)
++			reg_pre |= APPLE_PMGR_DEV_DISABLE;
++		if (ps->force_reset)
++			reg_pre |= APPLE_PMGR_PS_RESET;
++
++		regmap_write(ps->regmap, ps->offset, reg_pre);
++
++		ret = regmap_read_poll_timeout_atomic(
++			ps->regmap, ps->offset, cur,
++			(cur & (APPLE_PMGR_DEV_DISABLE | APPLE_PMGR_PS_RESET)) ==
++			(reg_pre & (APPLE_PMGR_DEV_DISABLE | APPLE_PMGR_PS_RESET)), 1,
++			APPLE_PMGR_PS_SET_TIMEOUT);
++
++		if (ret < 0)
++			dev_err(ps->dev, "PS %s: Failed to set reset/disable bits (now: 0x%x)\n",
++				genpd->name, reg);
++	}
++
++	reg &= ~(APPLE_PMGR_DEV_DISABLE | APPLE_PMGR_PS_RESET |
++		 APPLE_PMGR_AUTO_ENABLE | APPLE_PMGR_FLAGS | APPLE_PMGR_PS_TARGET);
+ 	reg |= FIELD_PREP(APPLE_PMGR_PS_TARGET, pstate);
+ 
+ 	dev_dbg(ps->dev, "PS %s: pwrstate = 0x%x: 0x%x\n", genpd->name, pstate, reg);
+ 
+ 	regmap_write(ps->regmap, ps->offset, reg);
+ 
+-	ret = regmap_read_poll_timeout_atomic(
+-		ps->regmap, ps->offset, reg,
+-		(FIELD_GET(APPLE_PMGR_PS_ACTUAL, reg) == pstate), 1,
+-		APPLE_PMGR_PS_SET_TIMEOUT);
++	if (ps->externally_clocked && pstate == APPLE_PMGR_PS_ACTIVE) {
++		/*
++		 * If this clock domain requires an external clock, then
++		 * consider the "clock gated" state to be good enough.
++		 */
++		ret = regmap_read_poll_timeout_atomic(
++			ps->regmap, ps->offset, cur,
++			FIELD_GET(APPLE_PMGR_PS_ACTUAL, cur) >= APPLE_PMGR_PS_CLKGATE, 1,
++			APPLE_PMGR_PS_SET_TIMEOUT);
++	} else {
++		ret = regmap_read_poll_timeout_atomic(
++			ps->regmap, ps->offset, cur,
++			FIELD_GET(APPLE_PMGR_PS_ACTUAL, cur) == pstate, 1,
++			APPLE_PMGR_PS_SET_TIMEOUT);
++	}
++
+ 	if (ret < 0)
+ 		dev_err(ps->dev, "PS %s: Failed to reach power state 0x%x (now: 0x%x)\n",
+ 			genpd->name, pstate, reg);
+ 
+ 	if (auto_enable) {
+ 		/* Not all devices implement this; this is a no-op where not implemented. */
+-		reg &= ~APPLE_PMGR_FLAGS;
+ 		reg |= APPLE_PMGR_AUTO_ENABLE;
+ 		regmap_write(ps->regmap, ps->offset, reg);
+ 	}
+@@ -234,6 +271,15 @@ static int apple_pmgr_ps_probe(struct platform_device *pdev)
+ 		regmap_update_bits(regmap, ps->offset, APPLE_PMGR_FLAGS | APPLE_PMGR_PS_MIN,
+ 				   FIELD_PREP(APPLE_PMGR_PS_MIN, ps->min_state));
+ 
++	if (of_property_read_bool(node, "apple,force-disable"))
++		ps->force_disable = true;
++
++	if (of_property_read_bool(node, "apple,force-reset"))
++		ps->force_reset = true;
++
++	if (of_property_read_bool(node, "apple,externally-clocked"))
++		ps->externally_clocked = true;
++
+ 	active = apple_pmgr_ps_is_active(ps);
+ 	if (of_property_read_bool(node, "apple,always-on")) {
+ 		ps->genpd.flags |= GENPD_FLAG_ALWAYS_ON;
+diff --git a/drivers/soc/apple/rtkit.c b/drivers/soc/apple/rtkit.c
+index a3fdac8..512cb99 100644
+--- a/drivers/soc/apple/rtkit.c
++++ b/drivers/soc/apple/rtkit.c
+@@ -361,7 +361,7 @@ static void apple_rtkit_memcpy(struct apple_rtkit *rtk, void *dst,
+ static void apple_rtkit_crashlog_rx(struct apple_rtkit *rtk, u64 msg)
+ {
+ 	u8 type = FIELD_GET(APPLE_RTKIT_SYSLOG_TYPE, msg);
+-	u8 *bfr;
++	u8 *bfr __free(kfree) = NULL;
+ 
+ 	if (type != APPLE_RTKIT_CRASHLOG_CRASH) {
+ 		dev_warn(rtk->dev, "RTKit: Unknown crashlog message: %llx\n",
+@@ -394,9 +394,7 @@ static void apple_rtkit_crashlog_rx(struct apple_rtkit *rtk, u64 msg)
+ 
+ 	rtk->crashed = true;
+ 	if (rtk->ops->crashed)
+-		rtk->ops->crashed(rtk->cookie, bfr, rtk->crashlog_buffer.size);
+-
+-	kfree(bfr);
++		rtk->ops->crashed(rtk->cookie, bfr, bfr ? rtk->crashlog_buffer.size : 0);
+ }
+ 
+ static void apple_rtkit_ioreport_rx(struct apple_rtkit *rtk, u64 msg)
+@@ -974,6 +972,12 @@ struct apple_rtkit *devm_apple_rtkit_init(struct device *dev, void *cookie,
+ }
+ EXPORT_SYMBOL_GPL(devm_apple_rtkit_init);
+ 
++void devm_apple_rtkit_free(struct device *dev, struct apple_rtkit *rtk)
++{
++	devm_release_action(dev, apple_rtkit_free_wrapper, rtk);
++}
++EXPORT_SYMBOL_GPL(devm_apple_rtkit_free);
++
+ MODULE_LICENSE("Dual MIT/GPL");
+ MODULE_AUTHOR("Sven Peter <sven@svenpeter.dev>");
+ MODULE_DESCRIPTION("Apple RTKit driver");
+diff --git a/drivers/soc/apple/tunable.c b/drivers/soc/apple/tunable.c
+index 6593238..e89e8f9 100644
+--- a/drivers/soc/apple/tunable.c
++++ b/drivers/soc/apple/tunable.c
+@@ -63,6 +63,8 @@ void apple_tunable_apply(void __iomem *regs, struct apple_tunable *tunable)
+ {
+ 	size_t i;
+ 
++	if (!tunable)
++		return;
+ 	for (i = 0; i < tunable->sz; ++i) {
+ 		u32 val, old_val;
+ 
+diff --git a/include/linux/soc/apple/rtkit.h b/include/linux/soc/apple/rtkit.h
+index bda3c52..d87a14d 100644
+--- a/include/linux/soc/apple/rtkit.h
++++ b/include/linux/soc/apple/rtkit.h
+@@ -78,6 +78,13 @@ struct apple_rtkit;
+ struct apple_rtkit *devm_apple_rtkit_init(struct device *dev, void *cookie,
+ 					  const char *mbox_name, int mbox_idx,
+ 					  const struct apple_rtkit_ops *ops);
++/*
++ * Frees internal RTKit state allocated by devm_apple_rtkit_init().
++ *
++ * @dev:	Pointer to the device node this coprocessor is assocated with
++ * @rtk:	Internal RTKit state initialized by devm_apple_rtkit_init()
++ */
++void devm_apple_rtkit_free(struct device *dev, struct apple_rtkit *rtk);
+ 
+ /*
+  * Non-devm version of devm_apple_rtkit_init. Must be freed with

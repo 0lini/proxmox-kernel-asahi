@@ -1,0 +1,30 @@
+From: Janne Grunau <j@jannau.net>
+Date: Sat, 30 May 2026 12:16:44 +0200
+Subject: dt-bindings: gpio: apple,smc: Add compatible for 'gp00' keys
+
+Apple M3 Pro and Max devices are using 'gp00' keys for GPIO in addition
+to 'gP00' keys. Add a second compatible to handle this keys with an
+additional macsmc-gpio instance.
+
+Signed-off-by: Janne Grunau <j@jannau.net>
+
+(cherry picked from commit a0ff5bd6eea0a99fea47e8b23e21f20a8b076df4, asahi-7.3.10-1)
+---
+ Documentation/devicetree/bindings/gpio/apple,smc-gpio.yaml | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/Documentation/devicetree/bindings/gpio/apple,smc-gpio.yaml b/Documentation/devicetree/bindings/gpio/apple,smc-gpio.yaml
+index 42b1bc0..b4063a9 100644
+--- a/Documentation/devicetree/bindings/gpio/apple,smc-gpio.yaml
++++ b/Documentation/devicetree/bindings/gpio/apple,smc-gpio.yaml
+@@ -14,7 +14,9 @@ description:
+ 
+ properties:
+   compatible:
+-    const: apple,smc-gpio
++    enum:
++      - apple,smc-gpio
++      - apple,smc-low-gpio
+ 
+   gpio-controller: true
+ 

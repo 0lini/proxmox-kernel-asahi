@@ -1,0 +1,26 @@
+From: Janne Grunau <j@jannau.net>
+Date: Sat, 5 Dec 2026 20:07:22 +0100
+Subject: fixup! rust: helpers: Add dma_mapping_error() helper
+
+Signed-off-by: Janne Grunau <j@jannau.net>
+
+(cherry picked from commit bd1986180244329d2041ba4b4c46e7bed4fe2c06, asahi-7.3.10-1)
+---
+ rust/helpers/helpers.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/rust/helpers/helpers.c b/rust/helpers/helpers.c
+index 8c1cdf6..a936fad 100644
+--- a/rust/helpers/helpers.c
++++ b/rust/helpers/helpers.c
+@@ -58,9 +58,9 @@
+ #include "device.c"
+ #include "dma.c"
+ #include "dma-fence.c"
++#include "dma-mapping.c"
+ #ifdef CONFIG_DMA_SHARED_BUFFER
+ #include "dma-resv.c"
+-#include "dma-mapping.c"
+ #endif
+ #include "drm.c"
+ #include "drm_gpuvm.c"

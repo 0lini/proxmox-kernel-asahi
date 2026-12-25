@@ -1,0 +1,2300 @@
+From: Janne Grunau <j@jannau.net>
+Date: Sun, 20 Dec 2026 17:31:43 +0100
+Subject: asahi: bits/260-spmi-typec
+
+Squashed topic branch 'bits/260-spmi-typec' from asahi-7.3.10-1
+(merge commit d9c2a6ff746404af58dc1b829b3a64eb56eab615).
+---
+ .../devicetree/bindings/spmi/apple,spmi.yaml       |  39 ++-
+ .../devicetree/bindings/usb/apple,sn201202x.yaml   |  78 +++++
+ MAINTAINERS                                        |   2 +
+ drivers/platform/chrome/cros_ec_typec.c            |   2 +-
+ drivers/soc/qcom/pmic_glink_altmode.c              |   2 +-
+ drivers/spmi/Kconfig                               |   3 +-
+ drivers/spmi/spmi-apple-controller.c               | 389 +++++++++++++++++++--
+ drivers/usb/typec/Makefile                         |   1 +
+ drivers/usb/typec/mux.c                            | 201 +++++++++++
+ drivers/usb/typec/mux.h                            |  12 +
+ drivers/usb/typec/mux/intel_pmc_mux.c              |   2 +-
+ drivers/usb/typec/tipd/Kconfig                     |  20 +-
+ drivers/usb/typec/tipd/Makefile                    |  14 +-
+ drivers/usb/typec/tipd/core.c                      | 291 +++++----------
+ drivers/usb/typec/tipd/i2c.c                       | 106 ++++++
+ drivers/usb/typec/tipd/spmi.c                      | 300 ++++++++++++++++
+ drivers/usb/typec/tipd/tps6598x.h                  | 133 +++++++
+ include/linux/usb/typec_mux.h                      | 114 ++++++
+ include/linux/usb/typec_tbt.h                      |   4 +-
+ 19 files changed, 1473 insertions(+), 240 deletions(-)
+ create mode 100644 Documentation/devicetree/bindings/usb/apple,sn201202x.yaml
+ create mode 100644 drivers/usb/typec/tipd/i2c.c
+ create mode 100644 drivers/usb/typec/tipd/spmi.c
+
+diff --git a/Documentation/devicetree/bindings/spmi/apple,spmi.yaml b/Documentation/devicetree/bindings/spmi/apple,spmi.yaml
+index 3e5b14b..ca7b747 100644
+--- a/Documentation/devicetree/bindings/spmi/apple,spmi.yaml
++++ b/Documentation/devicetree/bindings/spmi/apple,spmi.yaml
+@@ -20,8 +20,12 @@ properties:
+       - items:
+           - enum:
+               - apple,t6020-spmi
++              - apple,t6030-spmi
++              - apple,t6031-spmi
+               - apple,t8012-spmi
+               - apple,t8015-spmi
++              - apple,t8122-spmi
++              - apple,t8132-spmi
+           - const: apple,t8103-spmi
+       - items:
+           - enum:
+@@ -34,9 +38,38 @@ properties:
+   reg:
+     maxItems: 1
+ 
+-required:
+-  - compatible
+-  - reg
++  interrupts:
++    maxItems: 1
++    description: Optional, operates in polled mode if not present
++
++  interrupt-controller: true
++
++  "#interrupt-cells":
++    const: 2
++
++  power-domains:
++    maxItems: 1
++
++if:
++  properties:
++    compatible:
++      contains:
++        enum:
++          - apple,t8122-spmi
++          - apple,t6030-spmi
++          - apple,t6031-spmi
++          - apple,t8132-spmi
++then:
++  required:
++    - compatible
++    - reg
++    - interrupt-controller
++    - "#interrupt-cells"
++    - interrupts
++else:
++  required:
++    - compatible
++    - reg
+ 
+ unevaluatedProperties: false
+ 
+diff --git a/Documentation/devicetree/bindings/usb/apple,sn201202x.yaml b/Documentation/devicetree/bindings/usb/apple,sn201202x.yaml
+new file mode 100644
+index 0000000..133a71b
+--- /dev/null
++++ b/Documentation/devicetree/bindings/usb/apple,sn201202x.yaml
+@@ -0,0 +1,78 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/usb/apple,sn201202x.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Texas Instruments sn201202x Type-C Power Delivery controller
++
++maintainers:
++  - Sasha Finkelstein <k@chaosmail.tech>
++
++description: |
++  Texas Instruments sn201202x Type-C Power Delivery controller
++
++  A variant of tps6598x controller also known as Apple ACE3
++  present on hardware with Apple SoCs starting from the M3.
++
++properties:
++  compatible:
++    enum:
++      - apple,sn201202x
++
++  reg:
++    maxItems: 1
++
++  interrupts:
++    items:
++      - description: Primary irq used for tps6598x events
++      - description: Logical register selection completed
++      - description: Standby command completed
++      - description: Wakeup command completed
++
++  interrupt-names:
++    items:
++      - const: irq
++      - const: select
++      - const: sleep
++      - const: wake
++
++  connector:
++    $ref: /schemas/connector/usb-connector.yaml#
++
++required:
++  - compatible
++  - reg
++  - interrupts
++  - interrupt-names
++
++additionalProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/interrupt-controller/irq.h>
++    #include <dt-bindings/spmi/spmi.h>
++    spmi {
++        #address-cells = <2>;
++        #size-cells = <0>;
++        usb-pd@c {
++            compatible = "apple,sn201202x";
++            reg = <0xc SPMI_USID>;
++            interrupts = <11 IRQ_TYPE_EDGE_RISING>,
++                         <13 IRQ_TYPE_EDGE_RISING>,
++                         <17 IRQ_TYPE_EDGE_RISING>,
++                         <19 IRQ_TYPE_EDGE_RISING>;
++            interrupt-names = "irq", "select", "sleep", "wake";
++
++            connector {
++                compatible = "usb-c-connector";
++                label = "USB-C";
++
++                port {
++                    typec_ep: endpoint {
++                        remote-endpoint = <&otg_ep>;
++                    };
++                };
++            };
++        };
++    };
+diff --git a/MAINTAINERS b/MAINTAINERS
+index 3d1ae98..2ef42ba 100644
+--- a/MAINTAINERS
++++ b/MAINTAINERS
+@@ -2669,6 +2669,7 @@ F:	Documentation/devicetree/bindings/soc/apple/apple,t6000-pmgr-misc.yaml
+ F:	Documentation/devicetree/bindings/spi/apple,spi.yaml
+ F:	Documentation/devicetree/bindings/spmi/apple,spmi.yaml
+ F:	Documentation/devicetree/bindings/usb/apple,dwc3.yaml
++F:	Documentation/devicetree/bindings/usb/apple,sn201202x.yaml
+ F:	Documentation/devicetree/bindings/watchdog/apple,wdt.yaml
+ F:	Documentation/hwmon/macsmc-hwmon.rst
+ F:	arch/arm64/boot/dts/apple/
+@@ -2700,6 +2701,7 @@ F:	drivers/soc/apple/*
+ F:	drivers/spi/spi-apple.c
+ F:	drivers/spmi/spmi-apple-controller.c
+ F:	drivers/usb/dwc3/dwc3-apple.c
++F:	drivers/usb/typec/tipd/spmi.c
+ F:	drivers/video/backlight/apple_dwi_bl.c
+ F:	drivers/watchdog/apple_wdt.c
+ F:	include/dt-bindings/interrupt-controller/apple-aic.h
+diff --git a/drivers/platform/chrome/cros_ec_typec.c b/drivers/platform/chrome/cros_ec_typec.c
+index 5871fe0..a999cb1 100644
+--- a/drivers/platform/chrome/cros_ec_typec.c
++++ b/drivers/platform/chrome/cros_ec_typec.c
+@@ -624,7 +624,7 @@ static int cros_typec_enable_tbt(struct cros_typec_data *typec,
+ 	data.device_mode = TBT_MODE;
+ 
+ 	if (pd_ctrl->control_flags & USB_PD_CTRL_TBT_LEGACY_ADAPTER)
+-		data.device_mode = TBT_SET_ADAPTER(TBT_ADAPTER_TBT3);
++		data.device_mode = TBT_SET_ADAPTER(TBT_ADAPTER_TYPE_TBT2_LEGACY);
+ 
+ 	/* Cable Discover Mode VDO */
+ 	data.cable_mode = TBT_MODE;
+diff --git a/drivers/soc/qcom/pmic_glink_altmode.c b/drivers/soc/qcom/pmic_glink_altmode.c
+index 465e5d2..4279b17 100644
+--- a/drivers/soc/qcom/pmic_glink_altmode.c
++++ b/drivers/soc/qcom/pmic_glink_altmode.c
+@@ -216,7 +216,7 @@ static void pmic_glink_altmode_enable_tbt(struct pmic_glink_altmode *altmode,
+ 
+ 	/* Device Discover Mode VDO */
+ 	tbt_data.device_mode = TBT_MODE;
+-	tbt_data.device_mode |= TBT_SET_ADAPTER(TBT_ADAPTER_TBT3);
++	tbt_data.device_mode |= TBT_SET_ADAPTER(TBT_ADAPTER_TYPE_TBT2_LEGACY);
+ 
+ 	/* Cable Discover Mode VDO */
+ 	tbt_data.cable_mode = TBT_MODE;
+diff --git a/drivers/spmi/Kconfig b/drivers/spmi/Kconfig
+index a80cf40..7243863 100644
+--- a/drivers/spmi/Kconfig
++++ b/drivers/spmi/Kconfig
+@@ -13,7 +13,8 @@ if SPMI
+ 
+ config SPMI_APPLE
+ 	tristate "Apple SoC SPMI Controller platform driver"
+-	depends on ARCH_APPLE || COMPILE_TEST
++	select IRQ_DOMAIN_HIERARCHY
++	depends on ARCH_APPLE || (COMPILE_TEST && 64BIT)
+ 	help
+ 	  If you say yes to this option, support will be included for the
+ 	  SPMI controller present on many Apple SoCs, including the
+diff --git a/drivers/spmi/spmi-apple-controller.c b/drivers/spmi/spmi-apple-controller.c
+index 376cf68..2390174 100644
+--- a/drivers/spmi/spmi-apple-controller.c
++++ b/drivers/spmi/spmi-apple-controller.c
+@@ -11,17 +11,41 @@
+  *		spmi-pmic-arb.c Copyright (c) 2021, The Linux Foundation.
+  */
+ 
++#include <linux/bitfield.h>
++#include <linux/bits.h>
++#include <linux/completion.h>
++#include <linux/interrupt.h>
+ #include <linux/io.h>
+ #include <linux/iopoll.h>
++#include <linux/irq.h>
++#include <linux/irqchip/chained_irq.h>
++#include <linux/irqdomain.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/platform_device.h>
++#include <linux/spinlock.h>
+ #include <linux/spmi.h>
+ 
+ /* SPMI Controller Registers */
+ #define SPMI_STATUS_REG 0
+ #define SPMI_CMD_REG 0x4
+ #define SPMI_RSP_REG 0x8
++#define SPMI_ACT_REG 0xa4
+ 
++#define SPMI_IRQ_MASK_BASE 0x20
++#define SPMI_IRQ_ACK_BASE 0x60
++#define SPMI_NUM_PERIPHERAL_IRQS 256
++#define SPMI_NUM_IRQS (SPMI_NUM_PERIPHERAL_IRQS + 32)
++
++#define SPMI_IRQ_NOTIFY 256
++
++/* SPMI_RSP_REG reply word */
++#define SPMI_REPLY_FRAME_PARITY_STATUS GENMASK(31, 16)
++#define SPMI_REPLY_ACK BIT(15)
++#define SPMI_REPLY_SLAVE_ID GENMASK(14, 8)
++#define SPMI_REPLY_CMD GENMASK(7, 0)
++
++#define SPMI_ACT_FIFO_FLUSH BIT(0)
+ #define SPMI_RX_FIFO_EMPTY BIT(24)
+ 
+ #define REG_POLL_INTERVAL_US 10000
+@@ -29,15 +53,73 @@
+ 
+ struct apple_spmi {
+ 	void __iomem *regs;
++	struct mutex fifo_lock;
++	struct completion fifo_rx;
++	struct irq_domain *irqd;
++	raw_spinlock_t irq_mask_lock;
++	DECLARE_BITMAP(irq_mask_cache, SPMI_NUM_PERIPHERAL_IRQS);
++	int irq;
++	bool notify_irq;
++	bool prev_fail;
+ };
+ 
+ #define poll_reg(spmi, reg, val, cond) \
+ 	readl_poll_timeout((spmi)->regs + (reg), (val), (cond), \
+ 			   REG_POLL_INTERVAL_US, REG_POLL_TIMEOUT_US)
+ 
+-static inline u32 apple_spmi_pack_cmd(u8 opc, u8 sid, u16 saddr, size_t len)
++static void apple_spmi_irq_ack_raw(struct apple_spmi *spmi, u32 irq)
++{
++	u32 __iomem *reg = spmi->regs + SPMI_IRQ_ACK_BASE + (irq / 32) * 4;
++
++	writel(BIT(irq % 32), reg);
++}
++
++static void apple_spmi_irq_mask_raw(struct apple_spmi *spmi, u32 irq)
++{
++	u32 __iomem *reg = spmi->regs + SPMI_IRQ_MASK_BASE + (irq / 32) * 4;
++
++	writel(readl(reg) & ~BIT(irq % 32), reg);
++}
++
++static void apple_spmi_irq_unmask_raw(struct apple_spmi *spmi, u32 irq)
++{
++	u32 __iomem *reg = spmi->regs + SPMI_IRQ_MASK_BASE + (irq / 32) * 4;
++
++	writel(readl(reg) | BIT(irq % 32), reg);
++}
++
++static void apple_spmi_irq_ack(struct irq_data *d)
+ {
+-	return opc | sid << 8 | saddr << 16 | (len - 1) | (1 << 15);
++	struct apple_spmi *spmi = irq_data_get_irq_chip_data(d);
++
++	apple_spmi_irq_ack_raw(spmi, d->hwirq);
++}
++
++static void apple_spmi_irq_mask(struct irq_data *d)
++{
++	struct apple_spmi *spmi = irq_data_get_irq_chip_data(d);
++	unsigned long flags;
++
++	raw_spin_lock_irqsave(&spmi->irq_mask_lock, flags);
++	apple_spmi_irq_mask_raw(spmi, d->hwirq);
++	clear_bit(d->hwirq, spmi->irq_mask_cache);
++	raw_spin_unlock_irqrestore(&spmi->irq_mask_lock, flags);
++}
++
++static void apple_spmi_irq_unmask(struct irq_data *d)
++{
++	struct apple_spmi *spmi = irq_data_get_irq_chip_data(d);
++	unsigned long flags;
++
++	raw_spin_lock_irqsave(&spmi->irq_mask_lock, flags);
++	set_bit(d->hwirq, spmi->irq_mask_cache);
++	apple_spmi_irq_unmask_raw(spmi, d->hwirq);
++	raw_spin_unlock_irqrestore(&spmi->irq_mask_lock, flags);
++}
++
++static inline u32 apple_spmi_pack_cmd(u8 opc, u8 sid, u16 param)
++{
++	return opc | sid << 8 | (u32)param << 16 | (1 << 15);
+ }
+ 
+ /* Wait for Rx FIFO to have something */
+@@ -47,8 +129,21 @@ static int apple_spmi_wait_rx_not_empty(struct spmi_controller *ctrl)
+ 	int ret;
+ 	u32 status;
+ 
+-	ret = poll_reg(spmi, SPMI_STATUS_REG, status, !(status & SPMI_RX_FIFO_EMPTY));
++	if (spmi->notify_irq) {
++		ret = wait_for_completion_timeout(&spmi->fifo_rx,
++			usecs_to_jiffies(REG_POLL_TIMEOUT_US));
++		if (!ret)
++			ret = -ETIMEDOUT;
++		else if (readl(spmi->regs + SPMI_STATUS_REG) & SPMI_RX_FIFO_EMPTY)
++			ret = -EIO;
++		else
++			ret = 0;
++	} else {
++		ret = poll_reg(spmi, SPMI_STATUS_REG, status, !(status & SPMI_RX_FIFO_EMPTY));
++	}
++
+ 	if (ret) {
++		spmi->prev_fail = true;
+ 		dev_err(&ctrl->dev,
+ 			"failed to wait for RX FIFO not empty\n");
+ 		return ret;
+@@ -57,63 +152,282 @@ static int apple_spmi_wait_rx_not_empty(struct spmi_controller *ctrl)
+ 	return 0;
+ }
+ 
+-static int spmi_read_cmd(struct spmi_controller *ctrl, u8 opc, u8 sid,
+-			 u16 saddr, u8 *buf, size_t len)
++static int spmi_raw_cmd(struct spmi_controller *ctrl, u8 opc, u8 sid, u16 param,
++			const u8 *buf_wr, size_t len_wr, u8 *buf_rd, size_t len_rd)
+ {
+ 	struct apple_spmi *spmi = spmi_controller_get_drvdata(ctrl);
+-	u32 spmi_cmd = apple_spmi_pack_cmd(opc, sid, saddr, len);
+-	u32 rsp;
+-	size_t len_read = 0;
+-	u8 i;
++	u32 spmi_cmd = apple_spmi_pack_cmd(opc, sid, param);
++	u32 reply, rsp;
++	size_t i = 0, j;
+ 	int ret;
+ 
++	guard(mutex)(&spmi->fifo_lock);
++
++	if (spmi->prev_fail) {
++		writel(SPMI_ACT_FIFO_FLUSH, spmi->regs + SPMI_ACT_REG);
++		apple_spmi_irq_ack_raw(spmi, SPMI_IRQ_NOTIFY);
++		spmi->prev_fail = false;
++	}
++	reinit_completion(&spmi->fifo_rx);
++
+ 	writel(spmi_cmd, spmi->regs + SPMI_CMD_REG);
+ 
++	while (i < len_wr) {
++		j = min_t(size_t, sizeof(spmi_cmd), len_wr - i);
++		spmi_cmd = 0;
++		memcpy(&spmi_cmd, buf_wr + i, j);
++		writel(spmi_cmd, spmi->regs + SPMI_CMD_REG);
++		i += j;
++	}
++
+ 	ret = apple_spmi_wait_rx_not_empty(ctrl);
+ 	if (ret)
+ 		return ret;
+ 
+-	/* Discard SPMI reply status */
+-	readl(spmi->regs + SPMI_RSP_REG);
++	reply = readl(spmi->regs + SPMI_RSP_REG);
+ 
+ 	/* Read SPMI data reply */
+-	while (len_read < len) {
+-		rsp = readl(spmi->regs + SPMI_RSP_REG);
+-		i = 0;
+-		while ((len_read < len) && (i < 4)) {
+-			buf[len_read++] = ((0xff << (8 * i)) & rsp) >> (8 * i);
+-			i += 1;
++	i = 0;
++	while (i < len_rd) {
++		if (readl(spmi->regs + SPMI_STATUS_REG) & SPMI_RX_FIFO_EMPTY) {
++			spmi->prev_fail = true;
++			dev_err_ratelimited(&ctrl->dev,
++					    "FIFO lacks reply data, controller stuck?\n");
++			return -EIO;
+ 		}
++		rsp = readl(spmi->regs + SPMI_RSP_REG);
++		j = min_t(size_t, sizeof(spmi_cmd), len_rd - i);
++		memcpy(buf_rd + i, &rsp, j);
++		i += j;
+ 	}
+ 
++	if (!(readl(spmi->regs + SPMI_STATUS_REG) & SPMI_RX_FIFO_EMPTY)) {
++		dev_warn(&ctrl->dev, "FIFO has extra data\n");
++		spmi->prev_fail = true;
++	}
++
++	if (!len_rd && !FIELD_GET(SPMI_REPLY_ACK, reply)) {
++		dev_err(&ctrl->dev, "command not acknowledged\n");
++		return -EIO;
++	}
++	if (~FIELD_GET(SPMI_REPLY_FRAME_PARITY_STATUS, reply) & ((1 << len_rd) - 1)) {
++		dev_err(&ctrl->dev, "some frames failed parity check\n");
++		return -EIO;
++	}
+ 	return 0;
+ }
+ 
++/* Send a raw command with 1..16 input data frames */
++static int spmi_raw_cmd_input(struct spmi_controller *ctrl, u8 opc, u8 sid,
++			 u16 param, u8 *buf, size_t len)
++{
++	return spmi_raw_cmd(ctrl, opc, sid, param, NULL, 0, buf, len);
++}
++
++/* Send a raw command with (optional) body and an input ACK */
++static int spmi_raw_cmd_ack(struct spmi_controller *ctrl, u8 opc, u8 sid,
++			  u16 param, const u8 *buf, size_t len)
++{
++	return spmi_raw_cmd(ctrl, opc, sid, param, buf, len, NULL, 0);
++}
++
++static int spmi_read_cmd(struct spmi_controller *ctrl, u8 opc, u8 sid,
++			 u16 saddr, u8 *buf, size_t len)
++{
++	switch (opc) {
++	case SPMI_CMD_EXT_READ:
++	case SPMI_CMD_EXT_READL:
++		return spmi_raw_cmd_input(ctrl, opc | (len - 1), sid, saddr, buf, len);
++	case SPMI_CMD_READ:
++		return spmi_raw_cmd_input(ctrl, opc | saddr, sid, saddr, buf, len);
++	}
++	return -EINVAL;
++}
++
+ static int spmi_write_cmd(struct spmi_controller *ctrl, u8 opc, u8 sid,
+ 			  u16 saddr, const u8 *buf, size_t len)
+ {
+-	struct apple_spmi *spmi = spmi_controller_get_drvdata(ctrl);
+-	u32 spmi_cmd = apple_spmi_pack_cmd(opc, sid, saddr, len);
+-	size_t i = 0, j;
+-	int ret;
++	switch (opc) {
++	case SPMI_CMD_WRITE:
++		return spmi_raw_cmd_ack(ctrl, opc | saddr, sid, buf[0] << 8 | saddr, NULL, 0);
++	case SPMI_CMD_ZERO_WRITE:
++		return spmi_raw_cmd_ack(ctrl, opc | buf[0], sid, buf[0] << 8 | saddr, NULL, 0);
++	case SPMI_CMD_EXT_WRITE:
++	case SPMI_CMD_EXT_WRITEL:
++		return spmi_raw_cmd_ack(ctrl, opc | (len - 1), sid, saddr, buf, len);
++	}
++	return -EINVAL;
++}
+ 
+-	writel(spmi_cmd, spmi->regs + SPMI_CMD_REG);
++static int spmi_cmd(struct spmi_controller *ctrl, u8 opc, u8 sid)
++{
++	switch (opc) {
++	case SPMI_CMD_RESET:
++	case SPMI_CMD_SLEEP:
++	case SPMI_CMD_SHUTDOWN:
++	case SPMI_CMD_WAKEUP:
++		return spmi_raw_cmd_ack(ctrl, opc, sid, 0, NULL, 0);
++	}
++	return -EINVAL;
++}
+ 
+-	while (i < len) {
+-		j = 0;
+-		spmi_cmd = 0;
+-		while ((j < 4) & (i < len))
+-			spmi_cmd |= buf[i++] << (j++ * 8);
++static int apple_spmi_irq_set_type(struct irq_data *d, unsigned int type)
++{
++	/* all interrupts have MSI semantics */
++	return type == IRQ_TYPE_EDGE_RISING ? 0 : -EINVAL;
++}
+ 
+-		writel(spmi_cmd, spmi->regs + SPMI_CMD_REG);
++static struct irq_chip apple_spmi_irq_chip = {
++	.name = "apple_spmi",
++	.irq_mask = apple_spmi_irq_mask,
++	.irq_unmask = apple_spmi_irq_unmask,
++	.irq_ack = apple_spmi_irq_ack,
++	.irq_set_type = apple_spmi_irq_set_type,
++	.flags = IRQCHIP_ONESHOT_SAFE,
++};
++
++static int apple_spmi_irq_domain_map(struct irq_domain *irqd,
++					unsigned int irq, irq_hw_number_t hw)
++{
++	irq_domain_set_info(irqd, irq, hw, &apple_spmi_irq_chip, irqd->host_data,
++				handle_edge_irq, NULL, NULL);
++	return 0;
++}
++
++static int apple_spmi_irq_domain_translate(struct irq_domain *irqd,
++					struct irq_fwspec *fwspec,
++					unsigned long *hwirq,
++					unsigned int *type)
++{
++	u32 *args = fwspec->param;
++
++	if (fwspec->param_count != 2)
++		return -EINVAL;
++
++	if (args[0] >= SPMI_NUM_PERIPHERAL_IRQS)
++		return -EINVAL;
++	*hwirq = args[0];
++	*type = args[1] & IRQ_TYPE_SENSE_MASK;
++	return 0;
++}
++
++static int apple_spmi_irq_domain_alloc(struct irq_domain *irqd, unsigned int virq,
++				unsigned int nr_irqs, void *arg)
++{
++	unsigned int type = IRQ_TYPE_NONE;
++	struct irq_fwspec *fwspec = arg;
++	irq_hw_number_t hwirq;
++	int i, ret;
++
++	ret = apple_spmi_irq_domain_translate(irqd, fwspec, &hwirq, &type);
++	if (ret)
++		return ret;
++
++	if (hwirq + nr_irqs > SPMI_NUM_PERIPHERAL_IRQS)
++		return -EINVAL;
++
++	for (i = 0; i < nr_irqs; i++) {
++		ret = apple_spmi_irq_domain_map(irqd, virq + i, hwirq + i);
++		if (ret)
++			return ret;
+ 	}
+ 
+-	ret = apple_spmi_wait_rx_not_empty(ctrl);
++	return 0;
++}
++
++static void apple_spmi_irq_domain_free(struct irq_domain *irqd, unsigned int virq,
++				unsigned int nr_irqs)
++{
++	int i;
++
++	for (i = 0; i < nr_irqs; i++) {
++		struct irq_data *d = irq_domain_get_irq_data(irqd, virq + i);
++
++		irq_set_handler(virq + i, NULL);
++		irq_domain_reset_irq_data(d);
++	}
++}
++
++static const struct irq_domain_ops apple_spmi_irq_domain_ops = {
++	.translate	= apple_spmi_irq_domain_translate,
++	.alloc		= apple_spmi_irq_domain_alloc,
++	.free		= apple_spmi_irq_domain_free,
++};
++
++static void apple_spmi_irq_handler(struct irq_desc *desc)
++{
++	struct apple_spmi *spmi = irq_desc_get_handler_data(desc);
++	struct irq_chip *chip = irq_desc_get_chip(desc);
++	bool handled = false;
++	unsigned long val, offset, bit;
++
++	chained_irq_enter(chip, desc);
++	val = readl(spmi->regs + SPMI_IRQ_ACK_BASE + (SPMI_IRQ_NOTIFY / 32) * 4);
++	if (val & BIT(SPMI_IRQ_NOTIFY % 32)) {
++		apple_spmi_irq_ack_raw(spmi, SPMI_IRQ_NOTIFY);
++		complete(&spmi->fifo_rx);
++		handled = true;
++	}
++
++	for (offset = 0; offset < SPMI_NUM_PERIPHERAL_IRQS / 8; offset += sizeof(val)) {
++		val = readq(spmi->regs + SPMI_IRQ_ACK_BASE + offset);
++		/**
++		 * because of other masters in the bus, we're going to get a multitude of
++		 * interrupts we're not interested in. irq_resolve_mapping isn't very
++		 * optimized for the nonexistent path, so instead we mask with (a locally
++		 * cached version of) the IRQ mask
++		 */
++		val &= spmi->irq_mask_cache[offset / sizeof(val)];
++		for_each_set_bit(bit, &val, 64) {
++			generic_handle_domain_irq(spmi->irqd, offset * 8 + bit);
++			handled = true;
++		}
++	}
++	if (!handled)
++		handle_bad_irq(desc);
++	chained_irq_exit(chip, desc);
++}
++
++static void apple_spmi_teardown_irq(void *data)
++{
++	struct apple_spmi *spmi = data;
++
++	for (size_t offset = 0; offset < SPMI_NUM_IRQS / 8; offset += 4)
++		writel(0, spmi->regs + SPMI_IRQ_MASK_BASE + offset);
++
++	synchronize_irq(spmi->irq);
++	irq_set_chained_handler_and_data(spmi->irq, NULL, NULL);
++}
++
++static int apple_spmi_init_irq(struct platform_device *pdev,
++			       struct apple_spmi *spmi, int irq)
++{
++	int ret;
++	struct irq_domain_info info = {
++		.fwnode		= pdev->dev.fwnode,
++		.hwirq_max	= ~0U,
++		.ops		= &apple_spmi_irq_domain_ops,
++		.host_data	= spmi,
++	};
++
++	raw_spin_lock_init(&spmi->irq_mask_lock);
++
++	for (size_t offset = 0; offset < SPMI_NUM_IRQS / 8; offset += 4) {
++		writel(0, spmi->regs + SPMI_IRQ_MASK_BASE + offset);
++		writel(U32_MAX, spmi->regs + SPMI_IRQ_ACK_BASE + offset);
++	}
++
++	spmi->irqd = devm_irq_domain_instantiate(&pdev->dev, &info);
++	if (IS_ERR(spmi->irqd))
++		return PTR_ERR(spmi->irqd);
++
++	ret = devm_add_action(&pdev->dev, apple_spmi_teardown_irq, spmi);
+ 	if (ret)
+ 		return ret;
+ 
+-	/* Discard */
+-	readl(spmi->regs + SPMI_RSP_REG);
++	irq_set_chained_handler_and_data(spmi->irq, apple_spmi_irq_handler, spmi);
++	apple_spmi_irq_unmask_raw(spmi, SPMI_IRQ_NOTIFY);
++	spmi->notify_irq = true;
+ 
+ 	return 0;
+ }
+@@ -129,6 +443,9 @@ static int apple_spmi_probe(struct platform_device *pdev)
+ 		return -ENOMEM;
+ 
+ 	spmi = spmi_controller_get_drvdata(ctrl);
++	mutex_init(&spmi->fifo_lock);
++	init_completion(&spmi->fifo_rx);
++	platform_set_drvdata(pdev, spmi);
+ 
+ 	spmi->regs = devm_platform_ioremap_resource(pdev, 0);
+ 	if (IS_ERR(spmi->regs))
+@@ -138,6 +455,16 @@ static int apple_spmi_probe(struct platform_device *pdev)
+ 
+ 	ctrl->read_cmd = spmi_read_cmd;
+ 	ctrl->write_cmd = spmi_write_cmd;
++	ctrl->cmd = spmi_cmd;
++
++	spmi->irq = platform_get_irq_optional(pdev, 0);
++	if (spmi->irq < 0 && spmi->irq != -ENXIO)
++		return spmi->irq;
++	if (spmi->irq >= 0) {
++		ret = apple_spmi_init_irq(pdev, spmi, spmi->irq);
++		if (ret)
++			return ret;
++	}
+ 
+ 	ret = devm_spmi_controller_add(&pdev->dev, ctrl);
+ 	if (ret)
+diff --git a/drivers/usb/typec/Makefile b/drivers/usb/typec/Makefile
+index 8a6a1c6..80d6767 100644
+--- a/drivers/usb/typec/Makefile
++++ b/drivers/usb/typec/Makefile
+@@ -6,6 +6,7 @@ obj-$(CONFIG_TYPEC)		+= altmodes/
+ obj-$(CONFIG_TYPEC_TCPM)	+= tcpm/
+ obj-$(CONFIG_TYPEC_UCSI)	+= ucsi/
+ obj-$(CONFIG_TYPEC_TPS6598X)	+= tipd/
++obj-$(CONFIG_TYPEC_SN201202X)	+= tipd/
+ obj-$(CONFIG_TYPEC_ANX7411)	+= anx7411.o
+ obj-$(CONFIG_TYPEC_HD3SS3220)	+= hd3ss3220.o
+ obj-$(CONFIG_TYPEC_STUSB160X) 	+= stusb160x.o
+diff --git a/drivers/usb/typec/mux.c b/drivers/usb/typec/mux.c
+index 57149f5..dd055cf 100644
+--- a/drivers/usb/typec/mux.c
++++ b/drivers/usb/typec/mux.c
+@@ -494,6 +494,207 @@ void *typec_mux_get_drvdata(struct typec_mux_dev *mux_dev)
+ }
+ EXPORT_SYMBOL_GPL(typec_mux_get_drvdata);
+ 
++/* ------------------------------------------------------------------------- */
++
++struct typec_thunderbolt_switch {
++	struct typec_thunderbolt_switch_dev *sw_dev;
++};
++
++static int thunderbolt_switch_fwnode_match(struct device *dev,
++					   const void *fwnode)
++{
++	if (!is_typec_thunderbolt_switch_dev(dev))
++		return 0;
++
++	return device_match_fwnode(dev, fwnode);
++}
++
++static void *typec_thunderbolt_switch_match(const struct fwnode_handle *fwnode,
++					    const char *id, void *data)
++{
++	struct device *dev;
++
++	if (id && !fwnode_property_present(fwnode, id))
++		return NULL;
++
++	dev = class_find_device(&typec_mux_class, NULL, fwnode,
++				thunderbolt_switch_fwnode_match);
++
++	return dev ? to_typec_thunderbolt_switch_dev(dev) :
++		     ERR_PTR(-EPROBE_DEFER);
++}
++
++/**
++ * fwnode_typec_thunderbolt_switch_get - Find USB4/Thunderbolt switch
++ * @fwnode: The caller device node
++ *
++ * Finds a USB4/Thunderbolt switch linked with @fwnode. Returns a
++ * reference to the switch on success, NULL if no matching connection
++ * was found, or ERR_PTR(-EPROBE_DEFER) when a connection was found but
++ * the switch has not been enumerated yet.
++ */
++struct typec_thunderbolt_switch *
++fwnode_typec_thunderbolt_switch_get(struct fwnode_handle *fwnode)
++{
++	struct typec_thunderbolt_switch_dev *sw_dev;
++	struct typec_thunderbolt_switch *sw;
++	void *match;
++
++	match = fwnode_connection_find_match(fwnode, "thunderbolt-switch", NULL,
++					     typec_thunderbolt_switch_match);
++	if (!match)
++		return NULL;
++	if (IS_ERR(match))
++		return ERR_CAST(match);
++	sw_dev = match;
++
++	sw = kzalloc_obj(*sw);
++	if (!sw) {
++		put_device(&sw_dev->dev);
++		return ERR_PTR(-ENOMEM);
++	}
++
++	sw->sw_dev = sw_dev;
++	WARN_ON(!try_module_get(sw_dev->dev.parent->driver->owner));
++
++	return sw;
++}
++EXPORT_SYMBOL_GPL(fwnode_typec_thunderbolt_switch_get);
++
++/**
++ * typec_thunderbolt_switch_put - Release handle to USB4/Thunderbolt switch
++ * @sw: USB4/Thunderbolt switch
++ *
++ * Decrements the reference count of @sw and releases the handle.
++ */
++void typec_thunderbolt_switch_put(struct typec_thunderbolt_switch *sw)
++{
++	if (IS_ERR_OR_NULL(sw))
++		return;
++
++	module_put(sw->sw_dev->dev.parent->driver->owner);
++	put_device(&sw->sw_dev->dev);
++	kfree(sw);
++}
++EXPORT_SYMBOL_GPL(typec_thunderbolt_switch_put);
++
++/**
++ * typec_thunderbolt_switch_set - Forward cable details to USB4/Thunderbolt switch
++ * @sw: USB4/Thunderbolt switch
++ * @data: Cable state and details
++ *
++ * Called by the Type-C port driver to forward the cable details
++ * out-of-band to the switch handler whenever a USB4/Thunderbolt
++ * connection comes up or goes away.
++ */
++int typec_thunderbolt_switch_set(struct typec_thunderbolt_switch *sw,
++				 const struct typec_thunderbolt_switch_data *data)
++{
++	if (IS_ERR_OR_NULL(sw))
++		return 0;
++
++	return sw->sw_dev->set(sw->sw_dev, data);
++}
++EXPORT_SYMBOL_GPL(typec_thunderbolt_switch_set);
++
++static void typec_thunderbolt_switch_release(struct device *dev)
++{
++	kfree(to_typec_thunderbolt_switch_dev(dev));
++}
++
++const struct device_type typec_thunderbolt_switch_dev_type = {
++	.name = "thunderbolt_switch",
++	.release = typec_thunderbolt_switch_release,
++};
++
++/**
++ * typec_thunderbolt_switch_register - Register USB4/Thunderbolt switch
++ * @parent: Parent device
++ * @desc: USB4/Thunderbolt switch description
++ *
++ * This function registers a handler for USB4/Thunderbolt mode switching
++ * which Type-C port drivers use to forward the cable details once a
++ * USB4/Thunderbolt connection comes up.
++ */
++struct typec_thunderbolt_switch_dev *
++typec_thunderbolt_switch_register(struct device *parent,
++				  const struct typec_thunderbolt_switch_desc *desc)
++{
++	struct typec_thunderbolt_switch_dev *sw_dev;
++	int ret;
++
++	if (!desc || !desc->set)
++		return ERR_PTR(-EINVAL);
++
++	sw_dev = kzalloc_obj(*sw_dev);
++	if (!sw_dev)
++		return ERR_PTR(-ENOMEM);
++
++	sw_dev->set = desc->set;
++
++	device_initialize(&sw_dev->dev);
++	sw_dev->dev.parent = parent;
++	sw_dev->dev.fwnode = desc->fwnode;
++	sw_dev->dev.class = &typec_mux_class;
++	sw_dev->dev.type = &typec_thunderbolt_switch_dev_type;
++	sw_dev->dev.driver_data = desc->drvdata;
++	ret = dev_set_name(&sw_dev->dev, "%s-thunderbolt-switch",
++			   desc->name ? desc->name : dev_name(parent));
++	if (ret) {
++		put_device(&sw_dev->dev);
++		return ERR_PTR(ret);
++	}
++
++	ret = device_add(&sw_dev->dev);
++	if (ret) {
++		dev_err(parent, "failed to register switch (%d)\n", ret);
++		put_device(&sw_dev->dev);
++		return ERR_PTR(ret);
++	}
++
++	return sw_dev;
++}
++EXPORT_SYMBOL_GPL(typec_thunderbolt_switch_register);
++
++/**
++ * typec_thunderbolt_switch_unregister - Unregister USB4/Thunderbolt switch
++ * @sw_dev: USB4/Thunderbolt switch
++ *
++ * Unregister switch that was registered with
++ * typec_thunderbolt_switch_register().
++ */
++void typec_thunderbolt_switch_unregister(struct typec_thunderbolt_switch_dev *sw_dev)
++{
++	if (!IS_ERR_OR_NULL(sw_dev))
++		device_unregister(&sw_dev->dev);
++}
++EXPORT_SYMBOL_GPL(typec_thunderbolt_switch_unregister);
++
++/**
++ * typec_thunderbolt_switch_set_drvdata - Assign private data to the switch
++ * @sw_dev: USB4/Thunderbolt switch
++ * @data: Private data
++ */
++void typec_thunderbolt_switch_set_drvdata(struct typec_thunderbolt_switch_dev *sw_dev,
++					  void *data)
++{
++	dev_set_drvdata(&sw_dev->dev, data);
++}
++EXPORT_SYMBOL_GPL(typec_thunderbolt_switch_set_drvdata);
++
++/**
++ * typec_thunderbolt_switch_get_drvdata - Get the private data from the switch
++ * @sw_dev: USB4/Thunderbolt switch
++ *
++ * Returns the private data previously assigned with
++ * typec_thunderbolt_switch_set_drvdata().
++ */
++void *typec_thunderbolt_switch_get_drvdata(struct typec_thunderbolt_switch_dev *sw_dev)
++{
++	return dev_get_drvdata(&sw_dev->dev);
++}
++EXPORT_SYMBOL_GPL(typec_thunderbolt_switch_get_drvdata);
++
+ const struct class typec_mux_class = {
+ 	.name = "typec_mux",
+ };
+diff --git a/drivers/usb/typec/mux.h b/drivers/usb/typec/mux.h
+index 58f0f28..a2c92ca 100644
+--- a/drivers/usb/typec/mux.h
++++ b/drivers/usb/typec/mux.h
+@@ -23,5 +23,17 @@ extern const struct device_type typec_mux_dev_type;
+ 
+ #define is_typec_switch_dev(dev) ((dev)->type == &typec_switch_dev_type)
+ #define is_typec_mux_dev(dev) ((dev)->type == &typec_mux_dev_type)
++#define is_typec_thunderbolt_switch_dev(dev) \
++	((dev)->type == &typec_thunderbolt_switch_dev_type)
++
++struct typec_thunderbolt_switch_dev {
++	struct device dev;
++	typec_thunderbolt_switch_set_fn_t set;
++};
++
++#define to_typec_thunderbolt_switch_dev(_dev_) \
++	container_of(_dev_, struct typec_thunderbolt_switch_dev, dev)
++
++extern const struct device_type typec_thunderbolt_switch_dev_type;
+ 
+ #endif /* __USB_TYPEC_MUX__ */
+diff --git a/drivers/usb/typec/mux/intel_pmc_mux.c b/drivers/usb/typec/mux/intel_pmc_mux.c
+index 219a32d..b631145 100644
+--- a/drivers/usb/typec/mux/intel_pmc_mux.c
++++ b/drivers/usb/typec/mux/intel_pmc_mux.c
+@@ -346,7 +346,7 @@ pmc_usb_mux_tbt(struct pmc_usb_port *port, struct typec_mux_state *state)
+ 	req.mode_data = (port->orientation - 1) << PMC_USB_ALTMODE_ORI_SHIFT;
+ 	req.mode_data |= (port->role - 1) << PMC_USB_ALTMODE_UFP_SHIFT;
+ 
+-	if (TBT_ADAPTER(data->device_mode) == TBT_ADAPTER_TBT3)
++	if (TBT_ADAPTER(data->device_mode) == TBT_ADAPTER_TYPE_TBT2_LEGACY)
+ 		req.mode_data |= PMC_USB_ALTMODE_TBT_TYPE;
+ 
+ 	if (data->cable_mode & TBT_CABLE_OPTICAL)
+diff --git a/drivers/usb/typec/tipd/Kconfig b/drivers/usb/typec/tipd/Kconfig
+index b827152..8177f86 100644
+--- a/drivers/usb/typec/tipd/Kconfig
++++ b/drivers/usb/typec/tipd/Kconfig
+@@ -1,12 +1,28 @@
++config TYPEC_TPS6598X_CORE
++	tristate
++	select USB_ROLE_SWITCH
++	select POWER_SUPPLY
++
+ config TYPEC_TPS6598X
+ 	tristate "TI TPS6598x USB Power Delivery controller driver"
+ 	depends on I2C
+-	select POWER_SUPPLY
+ 	select REGMAP_I2C
+-	select USB_ROLE_SWITCH
++	select TYPEC_TPS6598X_CORE
+ 	help
+ 	  Say Y or M here if your system has TI TPS65982 or TPS65983 USB Power
+ 	  Delivery controller.
+ 
+ 	  If you choose to build this driver as a dynamically linked module, the
+ 	  module will be called tps6598x.ko.
++
++config TYPEC_SN201202X
++	tristate "TI SN201202x USB Power Delivery controller support"
++	depends on SPMI
++	select TYPEC_TPS6598X_CORE
++	help
++	  Say Y here to enable support for SN201202x, a TPS6598x variant
++	  that uses SPMI as a host bus, and is found on Apple devices starting
++	  from the M3 series.
++
++	  If you choose to build this driver as a dynamically linked module, the
++	  module will be called sn201202x.ko.
+diff --git a/drivers/usb/typec/tipd/Makefile b/drivers/usb/typec/tipd/Makefile
+index aa439f8..6f5ebc1 100644
+--- a/drivers/usb/typec/tipd/Makefile
++++ b/drivers/usb/typec/tipd/Makefile
+@@ -1,6 +1,12 @@
+ # SPDX-License-Identifier: GPL-2.0
+-CFLAGS_trace.o			:= -I$(src)
++CFLAGS_trace.o				:= -I$(src)
+ 
+-obj-$(CONFIG_TYPEC_TPS6598X)	+= tps6598x.o
+-tps6598x-y			:= core.o
+-tps6598x-$(CONFIG_TRACING)	+= trace.o
++obj-$(CONFIG_TYPEC_TPS6598X_CORE)	+= tps6598x-core.o
++tps6598x-core-y				:= core.o
++tps6598x-core-$(CONFIG_TRACING)		+= trace.o
++
++obj-$(CONFIG_TYPEC_TPS6598X)		+= tps6598x.o
++tps6598x-y				:= i2c.o
++
++obj-$(CONFIG_TYPEC_SN201202X)		+= sn201202x.o
++sn201202x-y				:= spmi.o
+diff --git a/drivers/usb/typec/tipd/core.c b/drivers/usb/typec/tipd/core.c
+index 4835391..9969f1c 100644
+--- a/drivers/usb/typec/tipd/core.c
++++ b/drivers/usb/typec/tipd/core.c
+@@ -9,11 +9,9 @@
+ #include <linux/i2c.h>
+ #include <linux/acpi.h>
+ #include <linux/gpio/consumer.h>
+-#include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/power_supply.h>
+ #include <linux/regmap.h>
+-#include <linux/interrupt.h>
+ #include <linux/usb/typec.h>
+ #include <linux/usb/typec_altmode.h>
+ #include <linux/usb/typec_dp.h>
+@@ -92,30 +90,6 @@ struct tps6598x_rx_identity_reg {
+ 	struct usb_pd_identity identity;
+ } __packed;
+ 
+-/* TPS_REG_USB4_STATUS */
+-struct tps6598x_usb4_status_reg {
+-	u8 mode_status;
+-	__le32 eudo;
+-	__le32 unknown;
+-} __packed;
+-
+-/* TPS_REG_DP_SID_STATUS */
+-struct tps6598x_dp_sid_status_reg {
+-	u8 mode_status;
+-	__le32 status_tx;
+-	__le32 status_rx;
+-	__le32 configure;
+-	__le32 mode_data;
+-} __packed;
+-
+-/* TPS_REG_INTEL_VID_STATUS */
+-struct tps6598x_intel_vid_status_reg {
+-	u8 mode_status;
+-	__le32 attention_vdo;
+-	__le16 enter_vdo;
+-	__le16 device_mode;
+-} __packed;
+-
+ /* Standard Task return codes */
+ #define TPS_TASK_TIMEOUT		1
+ #define TPS_TASK_REJECTED		3
+@@ -144,82 +118,6 @@ static const char *const modes[] = {
+ /* Unrecognized commands will be replaced with "!CMD" */
+ #define INVALID_CMD(_cmd_)		(_cmd_ == 0x444d4321)
+ 
+-struct tps6598x;
+-
+-struct tipd_data {
+-	irq_handler_t irq_handler;
+-	u64 irq_mask1;
+-	size_t tps_struct_size;
+-	void (*remove)(struct tps6598x *tps);
+-	int (*register_port)(struct tps6598x *tps, struct fwnode_handle *node);
+-	void (*unregister_port)(struct tps6598x *tps);
+-	void (*trace_data_status)(u32 status);
+-	void (*trace_power_status)(u16 status);
+-	void (*trace_status)(u32 status);
+-	int (*apply_patch)(struct tps6598x *tps);
+-	int (*init)(struct tps6598x *tps);
+-	int (*switch_power_state)(struct tps6598x *tps, u8 target_state);
+-	bool (*read_data_status)(struct tps6598x *tps);
+-	bool (*read_power_status)(struct tps6598x *tps);
+-	int (*reset)(struct tps6598x *tps);
+-	int (*connect)(struct tps6598x *tps, u32 status);
+-};
+-
+-struct tps6598x {
+-	struct device *dev;
+-	struct regmap *regmap;
+-	struct mutex lock; /* device lock */
+-	u8 i2c_protocol:1;
+-
+-	struct gpio_desc *reset;
+-	struct typec_port *port;
+-	struct typec_partner *partner;
+-	struct usb_pd_identity partner_identity;
+-	struct usb_role_switch *role_sw;
+-	struct typec_capability typec_cap;
+-
+-	struct power_supply *psy;
+-	struct power_supply_desc psy_desc;
+-	enum power_supply_usb_type usb_type;
+-
+-	int wakeup;
+-	u32 status; /* status reg */
+-	u32 data_status;
+-	u16 pwr_status;
+-	struct delayed_work	wq_poll;
+-
+-	const struct tipd_data *data;
+-};
+-
+-struct cd321x_status {
+-	u32 status;
+-	u32 pwr_status;
+-	u32 data_status;
+-	u32 status_changed;
+-	struct usb_pd_identity partner_identity;
+-	struct tps6598x_dp_sid_status_reg dp_sid_status;
+-	struct tps6598x_intel_vid_status_reg intel_vid_status;
+-	struct tps6598x_usb4_status_reg usb4_status;
+-};
+-
+-struct cd321x {
+-	struct tps6598x tps;
+-
+-	struct tps6598x_dp_sid_status_reg dp_sid_status;
+-	struct tps6598x_intel_vid_status_reg intel_vid_status;
+-	struct tps6598x_usb4_status_reg usb4_status;
+-
+-	struct typec_altmode *port_altmode_dp;
+-	struct typec_altmode *port_altmode_tbt;
+-
+-	struct typec_mux *mux;
+-	struct typec_mux_state state;
+-
+-	struct cd321x_status update_status;
+-	struct delayed_work update_work;
+-	struct usb_pd_identity cur_partner_identity;
+-};
+-
+ static enum power_supply_property tps6598x_psy_props[] = {
+ 	POWER_SUPPLY_PROP_USB_TYPE,
+ 	POWER_SUPPLY_PROP_ONLINE,
+@@ -675,6 +573,9 @@ static void tps6598x_handle_plug_event(struct tps6598x *tps, u32 status)
+ static void cd321x_typec_update_mode(struct tps6598x *tps, struct cd321x_status *st)
+ {
+ 	struct cd321x *cd321x = container_of(tps, struct cd321x, tps);
++	struct typec_thunderbolt_switch_data tbt_switch_data = {
++		.state = TYPEC_THUNDERBOLT_SWITCH_OFF,
++	};
+ 
+ 	if (!(st->data_status & TPS_DATA_STATUS_DATA_CONNECTION)) {
+ 		if (cd321x->state.mode == TYPEC_STATE_SAFE)
+@@ -682,6 +583,7 @@ static void cd321x_typec_update_mode(struct tps6598x *tps, struct cd321x_status
+ 		cd321x->state.alt = NULL;
+ 		cd321x->state.mode = TYPEC_STATE_SAFE;
+ 		cd321x->state.data = NULL;
++		typec_thunderbolt_switch_set(cd321x->tbt_switch, &tbt_switch_data);
+ 		typec_mux_set(cd321x->mux, &cd321x->state);
+ 	} else if (st->data_status & TPS_DATA_STATUS_DP_CONNECTION) {
+ 		struct typec_displayport_data dp_data;
+@@ -721,6 +623,7 @@ static void cd321x_typec_update_mode(struct tps6598x *tps, struct cd321x_status
+ 		cd321x->state.alt = cd321x->port_altmode_dp;
+ 		cd321x->state.data = &dp_data;
+ 		cd321x->state.mode = mode;
++		typec_thunderbolt_switch_set(cd321x->tbt_switch, &tbt_switch_data);
+ 		typec_mux_set(cd321x->mux, &cd321x->state);
+ 	} else if (st->data_status & TPS_DATA_STATUS_TBT_CONNECTION) {
+ 		struct typec_thunderbolt_data tbt_data;
+@@ -746,6 +649,13 @@ static void cd321x_typec_update_mode(struct tps6598x *tps, struct cd321x_status
+ 		cd321x->state.mode = TYPEC_TBT_MODE;
+ 		cd321x->state.data = &tbt_data;
+ 		typec_mux_set(cd321x->mux, &cd321x->state);
++
++		tbt_switch_data.state = TYPEC_THUNDERBOLT_SWITCH_TBT;
++		tbt_switch_data.tbt = tbt_data;
++		tbt_switch_data.orientation = TPS_STATUS_TO_UPSIDE_DOWN(st->status) ?
++						      TYPEC_ORIENTATION_REVERSE :
++						      TYPEC_ORIENTATION_NORMAL;
++		typec_thunderbolt_switch_set(cd321x->tbt_switch, &tbt_switch_data);
+ 	} else if (st->data_status & CD321X_DATA_STATUS_USB4_CONNECTION) {
+ 		struct enter_usb_data eusb_data;
+ 
+@@ -760,12 +670,20 @@ static void cd321x_typec_update_mode(struct tps6598x *tps, struct cd321x_status
+ 		cd321x->state.data = &eusb_data;
+ 		cd321x->state.mode = TYPEC_MODE_USB4;
+ 		typec_mux_set(cd321x->mux, &cd321x->state);
++
++		tbt_switch_data.state = TYPEC_THUNDERBOLT_SWITCH_USB4;
++		tbt_switch_data.usb4 = eusb_data;
++		tbt_switch_data.orientation = TPS_STATUS_TO_UPSIDE_DOWN(st->status) ?
++						      TYPEC_ORIENTATION_REVERSE :
++						      TYPEC_ORIENTATION_NORMAL;
++		typec_thunderbolt_switch_set(cd321x->tbt_switch, &tbt_switch_data);
+ 	} else {
+ 		if (cd321x->state.alt == NULL && cd321x->state.mode == TYPEC_STATE_USB)
+ 			return;
+ 		cd321x->state.alt = NULL;
+ 		cd321x->state.mode = TYPEC_STATE_USB;
+ 		cd321x->state.data = NULL;
++		typec_thunderbolt_switch_set(cd321x->tbt_switch, &tbt_switch_data);
+ 		typec_mux_set(cd321x->mux, &cd321x->state);
+ 	}
+ 
+@@ -779,6 +697,9 @@ static void cd321x_update_work(struct work_struct *work)
+ 					    struct cd321x, update_work);
+ 	struct tps6598x *tps = &cd321x->tps;
+ 	struct cd321x_status st;
++	struct typec_thunderbolt_switch_data tbt_switch_data = {
++		.state = TYPEC_THUNDERBOLT_SWITCH_OFF,
++	};
+ 
+ 	guard(mutex)(&tps->lock);
+ 
+@@ -829,6 +750,7 @@ static void cd321x_update_work(struct work_struct *work)
+ 
+ 	/* If there was a disconnection, set PHY to off */
+ 	if (!new_connected || was_disconnected) {
++		typec_thunderbolt_switch_set(cd321x->tbt_switch, &tbt_switch_data);
+ 		cd321x->state.alt = NULL;
+ 		cd321x->state.mode = TYPEC_STATE_SAFE;
+ 		cd321x->state.data = NULL;
+@@ -854,8 +776,10 @@ static void cd321x_update_work(struct work_struct *work)
+ 		desc.usb_pd = is_pd;
+ 		desc.accessory = TYPEC_ACCESSORY_NONE; /* XXX: handle accessories */
+ 
+-		if (desc.usb_pd)
+-			desc.identity = &st.partner_identity;
++		if (desc.usb_pd) {
++			cd321x->cur_partner_identity = st.partner_identity;
++			desc.identity = &cd321x->cur_partner_identity;
++		}
+ 
+ 		tps->partner = typec_register_partner(tps->port, &desc);
+ 		if (IS_ERR(tps->partner)) {
+@@ -863,10 +787,8 @@ static void cd321x_update_work(struct work_struct *work)
+ 			return;
+ 		}
+ 
+-		if (desc.identity) {
++		if (desc.identity)
+ 			typec_partner_set_identity(tps->partner);
+-			cd321x->cur_partner_identity = st.partner_identity;
+-		}
+ 	}
+ 
+ 	/* Update the TypeC MUX/PHY state */
+@@ -1134,11 +1056,12 @@ static int tps6598x_check_mode(struct tps6598x *tps)
+ 	return -ENODEV;
+ }
+ 
+-static const struct regmap_config tps6598x_regmap_config = {
++const struct regmap_config tps6598x_regmap_config = {
+ 	.reg_bits = 8,
+ 	.val_bits = 8,
+ 	.max_register = 0x7F,
+ };
++EXPORT_SYMBOL_GPL(tps6598x_regmap_config);
+ 
+ static int tps6598x_psy_get_online(struct tps6598x *tps,
+ 				   union power_supply_propval *val)
+@@ -1335,6 +1258,12 @@ cd321x_register_port(struct tps6598x *tps, struct fwnode_handle *fwnode)
+ 		goto err_unregister_altmodes;
+ 	}
+ 
++	cd321x->tbt_switch = fwnode_typec_thunderbolt_switch_get(fwnode);
++	if (IS_ERR(cd321x->tbt_switch)) {
++		ret = PTR_ERR(cd321x->tbt_switch);
++		goto err_unregister_mux;
++	}
++
+ 	cd321x->state.alt = NULL;
+ 	cd321x->state.mode = TYPEC_STATE_SAFE;
+ 	cd321x->state.data = NULL;
+@@ -1342,6 +1271,9 @@ cd321x_register_port(struct tps6598x *tps, struct fwnode_handle *fwnode)
+ 
+ 	return 0;
+ 
++err_unregister_mux:
++	typec_mux_put(cd321x->mux);
++	cd321x->mux = NULL;
+ err_unregister_altmodes:
+ 	typec_unregister_altmode(cd321x->port_altmode_dp);
+ 	typec_unregister_altmode(cd321x->port_altmode_tbt);
+@@ -1363,6 +1295,8 @@ cd321x_unregister_port(struct tps6598x *tps)
+ {
+ 	struct cd321x *cd321x = container_of(tps, struct cd321x, tps);
+ 
++	typec_thunderbolt_switch_put(cd321x->tbt_switch);
++	cd321x->tbt_switch = NULL;
+ 	typec_mux_put(cd321x->mux);
+ 	cd321x->mux = NULL;
+ 	typec_unregister_altmode(cd321x->port_altmode_dp);
+@@ -1785,28 +1719,14 @@ static void cd321x_remove(struct tps6598x *tps)
+ 	cancel_delayed_work_sync(&cd321x->update_work);
+ }
+ 
+-static int tps6598x_probe(struct i2c_client *client)
++int tipd_init(struct tps6598x *tps)
+ {
+-	const struct tipd_data *data;
+-	struct tps6598x *tps;
+ 	struct fwnode_handle *fwnode;
+ 	bool patch_loaded = false;
+ 	u32 status;
+ 	u32 vid = 0;
+ 	int ret;
+ 
+-	data = i2c_get_match_data(client);
+-	if (!data)
+-		return -EINVAL;
+-
+-	tps = devm_kzalloc(&client->dev, data->tps_struct_size, GFP_KERNEL);
+-	if (!tps)
+-		return -ENOMEM;
+-
+-	mutex_init(&tps->lock);
+-	tps->dev = &client->dev;
+-	tps->data = data;
+-
+ 	tps->reset = devm_gpiod_get_optional(tps->dev, "reset", GPIOD_OUT_LOW);
+ 	if (IS_ERR(tps->reset))
+ 		return dev_err_probe(tps->dev, PTR_ERR(tps->reset),
+@@ -1814,10 +1734,6 @@ static int tps6598x_probe(struct i2c_client *client)
+ 	if (tps->reset)
+ 		msleep(TPS_SETUP_MS);
+ 
+-	tps->regmap = devm_regmap_init_i2c(client, &tps6598x_regmap_config);
+-	if (IS_ERR(tps->regmap))
+-		return PTR_ERR(tps->regmap);
+-
+ 	if (!device_is_compatible(tps->dev, "ti,tps25750")) {
+ 		ret = tps6598x_read32(tps, TPS_REG_VID, &vid);
+ 		if (ret < 0 || !vid) {
+@@ -1827,13 +1743,6 @@ static int tps6598x_probe(struct i2c_client *client)
+ 		}
+ 	}
+ 
+-	/*
+-	 * Checking can the adapter handle SMBus protocol. If it can not, the
+-	 * driver needs to take care of block reads separately.
+-	 */
+-	if (i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
+-		tps->i2c_protocol = true;
+-
+ 	if (tps->data->switch_power_state) {
+ 		ret = tps->data->switch_power_state(tps, TPS_SYSTEM_POWER_STATE_S0);
+ 		if (ret)
+@@ -1870,7 +1779,7 @@ static int tps6598x_probe(struct i2c_client *client)
+ 	 * with existing DT files, we work around this by deleting any
+ 	 * fwnode_links to/from this fwnode.
+ 	 */
+-	fwnode = device_get_named_child_node(&client->dev, "connector");
++	fwnode = device_get_named_child_node(tps->dev, "connector");
+ 	if (fwnode)
+ 		fw_devlink_purge_absent_suppliers(fwnode);
+ 
+@@ -1896,14 +1805,14 @@ static int tps6598x_probe(struct i2c_client *client)
+ 			goto err_unregister_port;
+ 		ret = tps->data->connect(tps, status);
+ 		if (ret)
+-			dev_err(&client->dev, "failed to register partner\n");
++			dev_err(tps->dev, "failed to register partner\n");
+ 	}
+ 
+-	if (client->irq) {
+-		ret = devm_request_threaded_irq(&client->dev, client->irq, NULL,
++	if (tps->irq) {
++		ret = devm_request_threaded_irq(tps->dev, tps->irq, NULL,
+ 						tps->data->irq_handler,
+ 						IRQF_SHARED | IRQF_ONESHOT,
+-						dev_name(&client->dev), tps);
++						dev_name(tps->dev), tps);
+ 	} else {
+ 		dev_dbg(tps->dev, "no IRQ specified, using polling mode\n");
+ 		INIT_DELAYED_WORK(&tps->wq_poll, tps6598x_poll_work);
+@@ -1914,13 +1823,12 @@ static int tps6598x_probe(struct i2c_client *client)
+ 	if (ret)
+ 		goto err_disconnect;
+ 
+-	i2c_set_clientdata(client, tps);
+ 	fwnode_handle_put(fwnode);
+ 
+ 	tps->wakeup = device_property_read_bool(tps->dev, "wakeup-source");
+-	if (tps->wakeup && client->irq) {
+-		devm_device_init_wakeup(&client->dev);
+-		enable_irq_wake(client->irq);
++	if (tps->wakeup && tps->irq) {
++		devm_device_init_wakeup(tps->dev);
++		enable_irq_wake(tps->irq);
+ 	}
+ 
+ 	return 0;
+@@ -1942,15 +1850,14 @@ static int tps6598x_probe(struct i2c_client *client)
+ 
+ 	return ret;
+ }
++EXPORT_SYMBOL_GPL(tipd_init);
+ 
+-static void tps6598x_remove(struct i2c_client *client)
++void tipd_remove(struct tps6598x *tps)
+ {
+-	struct tps6598x *tps = i2c_get_clientdata(client);
+-
+-	if (!client->irq)
++	if (!tps->irq)
+ 		cancel_delayed_work_sync(&tps->wq_poll);
+ 	else
+-		devm_free_irq(tps->dev, client->irq, tps);
++		devm_free_irq(tps->dev, tps->irq, tps);
+ 
+ 	if (tps->data->remove)
+ 		tps->data->remove(tps);
+@@ -1965,29 +1872,26 @@ static void tps6598x_remove(struct i2c_client *client)
+ 	if (tps->reset)
+ 		gpiod_set_value_cansleep(tps->reset, 1);
+ }
++EXPORT_SYMBOL_GPL(tipd_remove);
+ 
+-static int __maybe_unused tps6598x_suspend(struct device *dev)
++int tipd_suspend(struct tps6598x *tps)
+ {
+-	struct i2c_client *client = to_i2c_client(dev);
+-	struct tps6598x *tps = i2c_get_clientdata(client);
+-
+ 	if (tps->wakeup) {
+-		disable_irq(client->irq);
+-		enable_irq_wake(client->irq);
++		disable_irq(tps->irq);
++		enable_irq_wake(tps->irq);
+ 	} else if (tps->reset) {
+ 		gpiod_set_value_cansleep(tps->reset, 1);
+ 	}
+ 
+-	if (!client->irq)
++	if (!tps->irq)
+ 		cancel_delayed_work_sync(&tps->wq_poll);
+ 
+ 	return 0;
+ }
++EXPORT_SYMBOL_GPL(tipd_suspend);
+ 
+-static int __maybe_unused tps6598x_resume(struct device *dev)
++int tipd_resume(struct tps6598x *tps)
+ {
+-	struct i2c_client *client = to_i2c_client(dev);
+-	struct tps6598x *tps = i2c_get_clientdata(client);
+ 	int ret;
+ 
+ 	ret = tps6598x_check_mode(tps);
+@@ -2001,25 +1905,22 @@ static int __maybe_unused tps6598x_resume(struct device *dev)
+ 	}
+ 
+ 	if (tps->wakeup) {
+-		disable_irq_wake(client->irq);
+-		enable_irq(client->irq);
++		disable_irq_wake(tps->irq);
++		enable_irq(tps->irq);
+ 	} else if (tps->reset) {
+ 		gpiod_set_value_cansleep(tps->reset, 0);
+ 		msleep(TPS_SETUP_MS);
+ 	}
+ 
+-	if (!client->irq)
++	if (!tps->irq)
+ 		queue_delayed_work(system_power_efficient_wq, &tps->wq_poll,
+ 				   msecs_to_jiffies(POLL_INTERVAL));
+ 
+ 	return 0;
+ }
++EXPORT_SYMBOL_GPL(tipd_resume);
+ 
+-static const struct dev_pm_ops tps6598x_pm_ops = {
+-	SET_SYSTEM_SLEEP_PM_OPS(tps6598x_suspend, tps6598x_resume)
+-};
+-
+-static const struct tipd_data cd321x_data = {
++static const struct tipd_data tipd_cd321x_data = {
+ 	.irq_handler = cd321x_interrupt,
+ 	.irq_mask1 = APPLE_CD_REG_INT_POWER_STATUS_UPDATE |
+ 		     APPLE_CD_REG_INT_DATA_STATUS_UPDATE |
+@@ -2039,7 +1940,7 @@ static const struct tipd_data cd321x_data = {
+ 	.connect = cd321x_connect,
+ };
+ 
+-static const struct tipd_data tps6598x_data = {
++static const struct tipd_data tipd_tps6598x_data = {
+ 	.irq_handler = tps6598x_interrupt,
+ 	.irq_mask1 = TPS_REG_INT_POWER_STATUS_UPDATE |
+ 		     TPS_REG_INT_DATA_STATUS_UPDATE |
+@@ -2058,7 +1959,7 @@ static const struct tipd_data tps6598x_data = {
+ 	.connect = tps6598x_connect,
+ };
+ 
+-static const struct tipd_data tps66993_data = {
++static const struct tipd_data tipd_tps66993_data = {
+ 	.irq_handler = tps6598x_interrupt,
+ 	.irq_mask1 = TPS_REG_INT_DATA_STATUS_UPDATE |
+ 		     TPS_REG_INT_PLUG_EVENT,
+@@ -2076,7 +1977,7 @@ static const struct tipd_data tps66993_data = {
+ 	.connect = tps6598x_connect,
+ };
+ 
+-static const struct tipd_data tps25750_data = {
++static const struct tipd_data tipd_tps25750_data = {
+ 	.irq_handler = tps25750_interrupt,
+ 	.irq_mask1 = TPS_REG_INT_POWER_STATUS_UPDATE |
+ 		     TPS_REG_INT_DATA_STATUS_UPDATE |
+@@ -2095,33 +1996,35 @@ static const struct tipd_data tps25750_data = {
+ 	.connect = tps6598x_connect,
+ };
+ 
+-static const struct of_device_id tps6598x_of_match[] = {
+-	{ .compatible = "ti,tps6598x", &tps6598x_data},
+-	{ .compatible = "ti,tps66993", &tps66993_data},
+-	{ .compatible = "apple,cd321x", &cd321x_data},
+-	{ .compatible = "ti,tps25750", &tps25750_data},
+-	{}
++static const struct tipd_data tipd_sn201202x_data = {
++	.irq_handler = cd321x_interrupt,
++	.irq_mask1 = APPLE_CD_REG_INT_POWER_STATUS_UPDATE |
++		     APPLE_CD_REG_INT_DATA_STATUS_UPDATE |
++		     APPLE_CD_REG_INT_PLUG_EVENT,
++	.tps_struct_size = sizeof(struct sn201202x),
++	.remove = cd321x_remove,
++	.register_port = cd321x_register_port,
++	.unregister_port = cd321x_unregister_port,
++	.trace_data_status = trace_cd321x_data_status,
++	.trace_power_status = trace_tps6598x_power_status,
++	.trace_status = trace_tps6598x_status,
++	.init = cd321x_init,
++	.read_data_status = cd321x_read_data_status,
++	.read_power_status = tps6598x_read_power_status,
++	.reset = cd321x_reset,
++	.switch_power_state = cd321x_switch_power_state,
++	.connect = cd321x_connect,
+ };
+-MODULE_DEVICE_TABLE(of, tps6598x_of_match);
+ 
+-static const struct i2c_device_id tps6598x_id[] = {
+-	{ .name = "tps6598x", .driver_data = (kernel_ulong_t)&tps6598x_data },
+-	{ }
+-};
+-MODULE_DEVICE_TABLE(i2c, tps6598x_id);
+-
+-static struct i2c_driver tps6598x_i2c_driver = {
+-	.driver = {
+-		.name = "tps6598x",
+-		.pm = &tps6598x_pm_ops,
+-		.of_match_table = tps6598x_of_match,
+-	},
+-	.probe = tps6598x_probe,
+-	.remove = tps6598x_remove,
+-	.id_table = tps6598x_id,
++const struct tipd_data *tipd_hw_variants[] = {
++	[TIPD_VARIANT_CD321X] = &tipd_cd321x_data,
++	[TIPD_VARIANT_TPS6598X] = &tipd_tps6598x_data,
++	[TIPD_VARIANT_TPS66993] = &tipd_tps66993_data,
++	[TIPD_VARIANT_TPS25750] = &tipd_tps25750_data,
++	[TIPD_VARIANT_SN201202X] = &tipd_sn201202x_data,
+ };
+-module_i2c_driver(tps6598x_i2c_driver);
++EXPORT_SYMBOL_GPL(tipd_hw_variants);
+ 
+ MODULE_AUTHOR("Heikki Krogerus <heikki.krogerus@linux.intel.com>");
+-MODULE_LICENSE("GPL v2");
+-MODULE_DESCRIPTION("TI TPS6598x USB Power Delivery Controller Driver");
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("TI TPS6598x USB Power Delivery Controller Core Functions");
+diff --git a/drivers/usb/typec/tipd/i2c.c b/drivers/usb/typec/tipd/i2c.c
+new file mode 100644
+index 0000000..f852cdc
+--- /dev/null
++++ b/drivers/usb/typec/tipd/i2c.c
+@@ -0,0 +1,106 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Driver for TI TPS6598x USB Power Delivery controller family
++ *
++ * Copyright (C) The Asahi Linux Contributors
++ */
++
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/regmap.h>
++
++#include "tps6598x.h"
++
++static int tps6598x_probe_i2c(struct i2c_client *client)
++{
++	enum tipd_hw_variant variant;
++	const struct tipd_data *data;
++	struct tps6598x *tps;
++	int ret;
++
++	variant = (enum tipd_hw_variant)i2c_get_match_data(client);
++	if (!variant || variant >= TIPD_VARIANT_MAX)
++		return -EINVAL;
++	data = tipd_hw_variants[variant];
++
++	tps = devm_kzalloc(&client->dev, data->tps_struct_size, GFP_KERNEL);
++	if (!tps)
++		return -ENOMEM;
++
++	mutex_init(&tps->lock);
++	tps->dev = &client->dev;
++	tps->data = data;
++	tps->irq = client->irq;
++
++	tps->regmap = devm_regmap_init_i2c(client, &tps6598x_regmap_config);
++	if (IS_ERR(tps->regmap))
++		return PTR_ERR(tps->regmap);
++
++	/*
++	 * Checking can the adapter handle SMBus protocol. If it can not, the
++	 * driver needs to take care of block reads separately.
++	 */
++	if (i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
++		tps->i2c_protocol = true;
++
++	ret = tipd_init(tps);
++
++	if (ret == 0)
++		i2c_set_clientdata(client, tps);
++
++	return ret;
++}
++
++static void tps6598x_remove_i2c(struct i2c_client *client)
++{
++	struct tps6598x *tps = i2c_get_clientdata(client);
++
++	tipd_remove(tps);
++}
++
++static int __maybe_unused tps6598x_suspend(struct device *dev)
++{
++	struct tps6598x *tps = dev_get_drvdata(dev);
++
++	return tipd_suspend(tps);
++}
++
++static int __maybe_unused tps6598x_resume(struct device *dev)
++{
++	struct tps6598x *tps = dev_get_drvdata(dev);
++
++	return tipd_resume(tps);
++}
++
++static const struct dev_pm_ops tps6598x_pm_ops = {
++	SET_SYSTEM_SLEEP_PM_OPS(tps6598x_suspend, tps6598x_resume)
++};
++
++static const struct of_device_id tps6598x_of_match[] = {
++	{ .compatible = "ti,tps6598x", (void *)TIPD_VARIANT_TPS6598X},
++	{ .compatible = "apple,cd321x",  (void *)TIPD_VARIANT_CD321X},
++	{ .compatible = "ti,tps25750",  (void *)TIPD_VARIANT_TPS25750},
++	{}
++};
++MODULE_DEVICE_TABLE(of, tps6598x_of_match);
++
++static const struct i2c_device_id tps6598x_id[] = {
++	{ .name = "tps6598x", .driver_data = (kernel_ulong_t)TIPD_VARIANT_TPS6598X },
++	{ }
++};
++MODULE_DEVICE_TABLE(i2c, tps6598x_id);
++
++static struct i2c_driver tps6598x_i2c_driver = {
++	.driver = {
++		.name = "tps6598x",
++		.pm = &tps6598x_pm_ops,
++		.of_match_table = tps6598x_of_match,
++	},
++	.probe = tps6598x_probe_i2c,
++	.remove = tps6598x_remove_i2c,
++	.id_table = tps6598x_id,
++};
++module_i2c_driver(tps6598x_i2c_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("TI TPS6598x USB Power Delivery Controller Driver");
+diff --git a/drivers/usb/typec/tipd/spmi.c b/drivers/usb/typec/tipd/spmi.c
+new file mode 100644
+index 0000000..15976d1
+--- /dev/null
++++ b/drivers/usb/typec/tipd/spmi.c
+@@ -0,0 +1,300 @@
++// SPDX-License-Identifier: GPL-2.0
++
++#include <linux/interrupt.h>
++#include <linux/of_device.h>
++#include <linux/of_irq.h>
++#include <linux/regmap.h>
++#include <linux/spmi.h>
++
++#include "tps6598x.h"
++
++#define tps_to_sn(tps) container_of_const((tps), struct sn201202x, cd.tps)
++
++static int regmap_sn201202x_select_reg(struct spmi_device *sdev, u8 reg)
++{
++	int err;
++	u8 val;
++	bool warned = false;
++	int attempts = 5;
++	struct tps6598x *tps = spmi_device_get_drvdata(sdev);
++	struct sn201202x *sn = tps_to_sn(tps);
++
++	if (reg >= 0x80) {
++		WARN_ON(1);
++		return -EINVAL;
++	}
++	reinit_completion(&sn->select_completion);
++	err = spmi_register_zero_write(sdev, reg);
++	if (err)
++		return err;
++
++	if (!wait_for_completion_timeout(&sn->select_completion, msecs_to_jiffies(100)))
++		return -ETIMEDOUT;
++
++	while (--attempts) {
++		err = spmi_register_read(sdev, 0, &val);
++		if (err)
++			return err;
++		if (val == (reg | 0x80)) {
++			if (!warned) {
++				dev_warn(tps->dev,
++					 "Got interrupt but selection not complete?\n");
++				warned = true;
++			}
++			msleep(20);
++			continue;
++		}
++		if (val == reg)
++			return 0;
++		return -EIO;
++	}
++
++	return -EIO;
++}
++
++static int regmap_sn201202x_read(void *context,
++				 const void *reg, size_t reg_size,
++				 void *val, size_t val_size)
++{
++	int err;
++	unsigned int offset = 0x20;
++	size_t len;
++	u8 addr;
++
++	if (reg_size != 1) {
++		WARN_ON(1);
++		return -EINVAL;
++	}
++	if (val_size > 0x40) {
++		WARN_ON(1);
++		return -EINVAL;
++	}
++
++	addr = *(u8 *)reg;
++
++	err = regmap_sn201202x_select_reg(context, addr);
++	if (err)
++		return err;
++
++	while (val_size) {
++		len = min_t(size_t, val_size, 16);
++		err = spmi_ext_register_read(context, offset, val, len);
++		if (err)
++			return err;
++		offset += len;
++		val += len;
++		val_size -= len;
++	}
++
++	return 0;
++}
++
++static int regmap_sn201202x_write(void *context, const void *data,
++				  size_t count)
++{
++	int err = 0;
++	unsigned int offset = 0xa0;
++	size_t len;
++	u8 addr;
++
++	if (count < 1) {
++		WARN_ON(1);
++		return -EINVAL;
++	}
++
++	addr = *(u8 *)data;
++	data += 1;
++	count -= 1;
++
++	if (count > 0x40) {
++		WARN_ON(1);
++		return -EINVAL;
++	}
++
++	err = regmap_sn201202x_select_reg(context, addr);
++	if (err)
++		return err;
++
++	while (count) {
++		len = min_t(size_t, count, 16);
++		err = spmi_ext_register_write(context, offset, data, len);
++		if (err)
++			return err;
++		offset += len;
++		data += len;
++		count -= len;
++	}
++
++	return err;
++}
++
++static irqreturn_t sn201202x_irq(int irq, void *data)
++{
++	struct completion *c = data;
++
++	complete(c);
++	return IRQ_HANDLED;
++}
++
++static const struct regmap_bus regmap_sn201202x = {
++	.read				= regmap_sn201202x_read,
++	.write				= regmap_sn201202x_write,
++	.reg_format_endian_default	= REGMAP_ENDIAN_NATIVE,
++	.val_format_endian_default	= REGMAP_ENDIAN_NATIVE,
++};
++
++static struct regmap *__devm_regmap_init_sn201202x(struct spmi_device *sdev,
++						   const struct regmap_config *config,
++						   struct lock_class_key *lock_key,
++						   const char *lock_name)
++{
++	return __devm_regmap_init(&sdev->dev, &regmap_sn201202x, sdev, config,
++				  lock_key, lock_name);
++}
++
++#define devm_regmap_init_sn201202x(dev, config)				\
++	__regmap_lockdep_wrapper(__devm_regmap_init_sn201202x, #config,	\
++				dev, config)
++
++static const struct of_device_id sn201202x_of_match[] = {
++	{ .compatible = "apple,sn201202x", (void *)TIPD_VARIANT_SN201202X},
++	{}
++};
++
++static int sn201202x_probe(struct spmi_device *device)
++{
++	const struct of_device_id *match;
++	const struct tipd_data *data;
++	struct sn201202x *sn;
++	struct tps6598x *tps;
++	int irq_select, irq_sleep, irq_wake;
++	int ret;
++
++	match = of_match_device(sn201202x_of_match, &device->dev);
++	if (!match)
++		return -EINVAL;
++	data = tipd_hw_variants[(enum tipd_hw_variant)match->data];
++
++	sn = devm_kzalloc(&device->dev, data->tps_struct_size, GFP_KERNEL);
++	if (!sn)
++		return -ENOMEM;
++	sn->sdev = device;
++	tps = &sn->cd.tps;
++
++	mutex_init(&tps->lock);
++	tps->dev = &device->dev;
++	tps->data = data;
++
++	tps->irq = of_irq_get_byname(device->dev.of_node, "irq");
++	if (tps->irq < 0)
++		return tps->irq;
++	irq_select = of_irq_get_byname(device->dev.of_node, "select");
++	if (irq_select < 0)
++		return irq_select;
++	irq_sleep = of_irq_get_byname(device->dev.of_node, "sleep");
++	if (irq_sleep < 0)
++		return irq_sleep;
++	irq_wake = of_irq_get_byname(device->dev.of_node, "wake");
++	if (irq_wake < 0)
++		return irq_wake;
++
++	init_completion(&sn->select_completion);
++	init_completion(&sn->sleep_completion);
++	init_completion(&sn->wake_completion);
++
++	ret = devm_request_irq(&device->dev, irq_select, sn201202x_irq,
++			       0, NULL, &sn->select_completion);
++	if (ret)
++		return ret;
++	ret = devm_request_irq(&device->dev, irq_sleep, sn201202x_irq,
++			       0, NULL, &sn->sleep_completion);
++	if (ret)
++		return ret;
++	ret = devm_request_irq(&device->dev, irq_wake, sn201202x_irq,
++			       0, NULL, &sn->wake_completion);
++	if (ret)
++		return ret;
++
++	spmi_device_set_drvdata(device, tps);
++	tps->regmap = devm_regmap_init_sn201202x(device, &tps6598x_regmap_config);
++	if (IS_ERR(tps->regmap))
++		return PTR_ERR(tps->regmap);
++
++	ret = spmi_command_wakeup(device);
++	if (ret)
++		return ret;
++	if (!wait_for_completion_timeout(&sn->wake_completion, msecs_to_jiffies(100)))
++		return -ETIMEDOUT;
++
++	ret = tipd_init(tps);
++	if (ret)
++		spmi_command_sleep(device);
++	return ret;
++}
++
++static void sn201202x_remove(struct spmi_device *device)
++{
++	struct tps6598x *tps = spmi_device_get_drvdata(device);
++	struct sn201202x *sn = tps_to_sn(tps);
++
++	tipd_remove(tps);
++	spmi_command_sleep(sn->sdev);
++}
++
++static int __maybe_unused sn201202x_resume(struct device *dev)
++{
++	struct tps6598x *tps = dev_get_drvdata(dev);
++	struct sn201202x *sn = tps_to_sn(tps);
++	int err;
++
++	reinit_completion(&sn->wake_completion);
++	err = spmi_command_wakeup(sn->sdev);
++	if (err)
++		return err;
++	if (!wait_for_completion_timeout(&sn->wake_completion, msecs_to_jiffies(100)))
++		return -ETIMEDOUT;
++	return tipd_resume(tps);
++}
++
++static int __maybe_unused sn201202x_suspend(struct device *dev)
++{
++	struct tps6598x *tps = dev_get_drvdata(dev);
++	struct sn201202x *sn = tps_to_sn(tps);
++	int err;
++
++	err = tipd_suspend(tps);
++	if (err)
++		return err;
++	reinit_completion(&sn->sleep_completion);
++	err = spmi_command_sleep(sn->sdev);
++	if (err)
++		goto out_resume;
++	if (!wait_for_completion_timeout(&sn->sleep_completion, msecs_to_jiffies(100)))
++		dev_err(dev, "Waiting for sleep complete irq timed out");
++
++	return 0;
++
++out_resume:
++	tipd_resume(tps);
++	return err;
++}
++
++MODULE_DEVICE_TABLE(of, sn201202x_of_match);
++
++static const struct dev_pm_ops sn201202x_pm_ops = {
++	SET_SYSTEM_SLEEP_PM_OPS(sn201202x_suspend, sn201202x_resume)
++};
++
++static struct spmi_driver sn201202x_driver = {
++	.driver = {
++		.name = "sn201202x",
++		.pm = &sn201202x_pm_ops,
++		.of_match_table = sn201202x_of_match,
++	},
++	.probe = sn201202x_probe,
++	.remove = sn201202x_remove,
++};
++module_spmi_driver(sn201202x_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("TI SN201202x USB Power Delivery Controller Driver");
+diff --git a/drivers/usb/typec/tipd/tps6598x.h b/drivers/usb/typec/tipd/tps6598x.h
+index 11ab58b..faaf161 100644
+--- a/drivers/usb/typec/tipd/tps6598x.h
++++ b/drivers/usb/typec/tipd/tps6598x.h
+@@ -8,6 +8,10 @@
+ 
+ #include <linux/bits.h>
+ #include <linux/bitfield.h>
++#include <linux/interrupt.h>
++#include <linux/power_supply.h>
++#include <linux/usb/typec.h>
++#include <linux/usb/typec_mux.h>
+ 
+ #ifndef __TPS6598X_H__
+ #define __TPS6598X_H__
+@@ -273,4 +277,133 @@
+ #define TPS_65981_2_6_INTEVENT_LEN             8
+ #define TPS_65987_8_INTEVENT_LEN               11
+ 
++enum tipd_hw_variant {
++	TIPD_VARIANT_INVALID = 0,
++	TIPD_VARIANT_CD321X,
++	TIPD_VARIANT_TPS6598X,
++	TIPD_VARIANT_TPS25750,
++	TIPD_VARIANT_SN201202X,
++	TIPD_VARIANT_TPS66993,
++	TIPD_VARIANT_MAX,
++};
++
++struct tps6598x;
++
++struct tipd_data {
++	irq_handler_t irq_handler;
++	u64 irq_mask1;
++	size_t tps_struct_size;
++	void (*remove)(struct tps6598x *tps);
++	int (*register_port)(struct tps6598x *tps, struct fwnode_handle *node);
++	void (*unregister_port)(struct tps6598x *tps);
++	void (*trace_data_status)(u32 status);
++	void (*trace_power_status)(u16 status);
++	void (*trace_status)(u32 status);
++	int (*apply_patch)(struct tps6598x *tps);
++	int (*init)(struct tps6598x *tps);
++	int (*switch_power_state)(struct tps6598x *tps, u8 target_state);
++	bool (*read_data_status)(struct tps6598x *tps);
++	bool (*read_power_status)(struct tps6598x *tps);
++	int (*reset)(struct tps6598x *tps);
++	int (*connect)(struct tps6598x *tps, u32 status);
++};
++
++struct tps6598x {
++	struct device *dev;
++	struct regmap *regmap;
++	struct mutex lock; /* device lock */
++	int irq;
++	u8 i2c_protocol:1;
++
++	struct gpio_desc *reset;
++	struct typec_port *port;
++	struct typec_partner *partner;
++	struct usb_pd_identity partner_identity;
++	struct usb_role_switch *role_sw;
++	struct typec_capability typec_cap;
++
++	struct power_supply *psy;
++	struct power_supply_desc psy_desc;
++	enum power_supply_usb_type usb_type;
++
++	int wakeup;
++	u32 status; /* status reg */
++	u32 data_status;
++	u16 pwr_status;
++	struct delayed_work	wq_poll;
++
++	const struct tipd_data *data;
++};
++
++/* TPS_REG_USB4_STATUS */
++struct tps6598x_usb4_status_reg {
++	u8 mode_status;
++	__le32 eudo;
++	__le32 unknown;
++} __packed;
++
++/* TPS_REG_DP_SID_STATUS */
++struct tps6598x_dp_sid_status_reg {
++	u8 mode_status;
++	__le32 status_tx;
++	__le32 status_rx;
++	__le32 configure;
++	__le32 mode_data;
++} __packed;
++
++/* TPS_REG_INTEL_VID_STATUS */
++struct tps6598x_intel_vid_status_reg {
++	u8 mode_status;
++	__le32 attention_vdo;
++	__le16 enter_vdo;
++	__le16 device_mode;
++} __packed;
++
++struct cd321x_status {
++	u32 status;
++	u32 pwr_status;
++	u32 data_status;
++	u32 status_changed;
++	struct usb_pd_identity partner_identity;
++	struct tps6598x_dp_sid_status_reg dp_sid_status;
++	struct tps6598x_intel_vid_status_reg intel_vid_status;
++	struct tps6598x_usb4_status_reg usb4_status;
++};
++
++struct cd321x {
++	struct tps6598x tps;
++
++	struct tps6598x_dp_sid_status_reg dp_sid_status;
++	struct tps6598x_intel_vid_status_reg intel_vid_status;
++	struct tps6598x_usb4_status_reg usb4_status;
++
++	struct typec_altmode *port_altmode_dp;
++	struct typec_altmode *port_altmode_tbt;
++
++	struct typec_mux *mux;
++	struct typec_mux_state state;
++
++	struct typec_thunderbolt_switch *tbt_switch;
++
++	struct cd321x_status update_status;
++	struct delayed_work update_work;
++	struct usb_pd_identity cur_partner_identity;
++};
++
++struct sn201202x {
++	struct cd321x cd;
++	struct completion select_completion;
++	struct completion sleep_completion;
++	struct completion wake_completion;
++	struct spmi_device *sdev;
++};
++
++extern const struct tipd_data *tipd_hw_variants[];
++extern const struct regmap_config tps6598x_regmap_config;
++
++int tipd_init(struct tps6598x *tps);
++void tipd_remove(struct tps6598x *tps);
++int tipd_suspend(struct tps6598x *tps);
++int tipd_resume(struct tps6598x *tps);
++
+ #endif /* __TPS6598X_H__ */
+diff --git a/include/linux/usb/typec_mux.h b/include/linux/usb/typec_mux.h
+index aa9ebb7..0726407 100644
+--- a/include/linux/usb/typec_mux.h
++++ b/include/linux/usb/typec_mux.h
+@@ -6,6 +6,7 @@
+ #include <linux/err.h>
+ #include <linux/property.h>
+ #include <linux/usb/typec.h>
++#include <linux/usb/typec_tbt.h>
+ 
+ struct device;
+ struct typec_mux;
+@@ -141,4 +142,117 @@ static inline struct typec_mux *typec_mux_get(struct device *dev)
+ 	return fwnode_typec_mux_get(dev_fwnode(dev));
+ }
+ 
++struct typec_thunderbolt_switch;
++struct typec_thunderbolt_switch_dev;
++
++enum typec_thunderbolt_switch_state {
++	TYPEC_THUNDERBOLT_SWITCH_OFF,
++	TYPEC_THUNDERBOLT_SWITCH_TBT,
++	TYPEC_THUNDERBOLT_SWITCH_USB4,
++};
++
++/**
++ * struct typec_thunderbolt_switch_data - Type-C Thunderbolt/USB4 Switch Data
++ * @state: Switch state (TBT, USB4, or OFF)
++ * @orientation: Orientation of the connection
++ * @tbt: Thunderbolt 3 specific data, only valid in
++ *	 TYPEC_THUNDERBOLT_SWITCH_TBT
++ * @usb4: Enter_USB data, only valid in TYPEC_THUNDERBOLT_SWITCH_USB4
++ */
++struct typec_thunderbolt_switch_data {
++	enum typec_thunderbolt_switch_state state;
++	enum typec_orientation orientation;
++	union {
++		struct typec_thunderbolt_data tbt;
++		struct enter_usb_data usb4;
++	};
++};
++
++typedef int (*typec_thunderbolt_switch_set_fn_t)(struct typec_thunderbolt_switch_dev *sw,
++						 const struct typec_thunderbolt_switch_data *data);
++
++/**
++ * struct typec_thunderbolt_switch_desc - USB4/Thunderbolt switch description
++ * @fwnode: The fwnode the switch is associated with
++ * @set: Callback invoked with the cable details on connection changes
++ * @name: Optional switch name, the parent device name is used if not set
++ * @drvdata: Private data
++ */
++struct typec_thunderbolt_switch_desc {
++	struct fwnode_handle *fwnode;
++	typec_thunderbolt_switch_set_fn_t set;
++	const char *name;
++	void *drvdata;
++};
++
++#if IS_ENABLED(CONFIG_TYPEC)
++
++struct typec_thunderbolt_switch *
++fwnode_typec_thunderbolt_switch_get(struct fwnode_handle *fwnode);
++void typec_thunderbolt_switch_put(struct typec_thunderbolt_switch *sw);
++int typec_thunderbolt_switch_set(struct typec_thunderbolt_switch *sw,
++				 const struct typec_thunderbolt_switch_data *data);
++
++struct typec_thunderbolt_switch_dev *
++typec_thunderbolt_switch_register(struct device *parent,
++				  const struct typec_thunderbolt_switch_desc *desc);
++void typec_thunderbolt_switch_unregister(struct typec_thunderbolt_switch_dev *sw);
++
++void typec_thunderbolt_switch_set_drvdata(struct typec_thunderbolt_switch_dev *sw,
++					  void *data);
++void *
++typec_thunderbolt_switch_get_drvdata(struct typec_thunderbolt_switch_dev *sw);
++
++#else
++
++static inline struct typec_thunderbolt_switch *
++fwnode_typec_thunderbolt_switch_get(struct fwnode_handle *fwnode)
++{
++	return NULL;
++}
++
++static inline void
++typec_thunderbolt_switch_put(struct typec_thunderbolt_switch *sw)
++{
++}
++
++static inline int
++typec_thunderbolt_switch_set(struct typec_thunderbolt_switch *sw,
++			     const struct typec_thunderbolt_switch_data *data)
++{
++	return 0;
++}
++
++static inline struct typec_thunderbolt_switch_dev *
++typec_thunderbolt_switch_register(struct device *parent,
++				  const struct typec_thunderbolt_switch_desc *desc)
++{
++	return ERR_PTR(-EOPNOTSUPP);
++}
++
++static inline void
++typec_thunderbolt_switch_unregister(struct typec_thunderbolt_switch_dev *sw)
++{
++}
++
++static inline void
++typec_thunderbolt_switch_set_drvdata(struct typec_thunderbolt_switch_dev *sw,
++				     void *data)
++{
++}
++
++static inline void *
++typec_thunderbolt_switch_get_drvdata(struct typec_thunderbolt_switch_dev *sw)
++{
++	return NULL;
++}
++
++#endif /* CONFIG_TYPEC */
++
++static inline struct typec_thunderbolt_switch *
++typec_thunderbolt_switch_get(struct device *dev)
++{
++	return fwnode_typec_thunderbolt_switch_get(dev_fwnode(dev));
++}
++
+ #endif /* __USB_TYPEC_MUX */
+diff --git a/include/linux/usb/typec_tbt.h b/include/linux/usb/typec_tbt.h
+index 0b570f1..7bdf379 100644
+--- a/include/linux/usb/typec_tbt.h
++++ b/include/linux/usb/typec_tbt.h
+@@ -27,8 +27,8 @@ struct typec_thunderbolt_data {
+ /* TBT3 Device Discover Mode VDO bits */
+ #define TBT_MODE			BIT(0)
+ #define TBT_ADAPTER(_vdo_)		FIELD_GET(BIT(16), _vdo_)
+-#define   TBT_ADAPTER_LEGACY		0
+-#define   TBT_ADAPTER_TBT3		1
++#define   TBT_ADAPTER_TYPE_TBT3		0
++#define   TBT_ADAPTER_TYPE_TBT2_LEGACY	1
+ #define TBT_INTEL_SPECIFIC_B0		BIT(26)
+ #define TBT_VENDOR_SPECIFIC_B0		BIT(30)
+ #define TBT_VENDOR_SPECIFIC_B1		BIT(31)

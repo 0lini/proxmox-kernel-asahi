@@ -1,0 +1,24 @@
+From: Janne Grunau <j@jannau.net>
+Date: Sat, 9 May 2026 11:58:52 +0200
+Subject: driver-core: Add error message to device_links_missing_supplier
+ WARN()
+
+Signed-off-by: Janne Grunau <j@jannau.net>
+
+(cherry picked from commit 91ea1e01af1e98a6f7fe8921cd46faa57a296d6e, asahi-7.3.10-1)
+---
+ drivers/base/core.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/base/core.c b/drivers/base/core.c
+index 5378a25..244cfa87 100644
+--- a/drivers/base/core.c
++++ b/drivers/base/core.c
+@@ -1082,6 +1082,7 @@ static void device_links_missing_supplier(struct device *dev)
+ 		if (link->supplier->links.status == DL_DEV_DRIVER_BOUND) {
+ 			WRITE_ONCE(link->status, DL_STATE_AVAILABLE);
+ 		} else {
++			dev_err(dev, "devices misses supplier %s\n", dev_name(link->supplier));
+ 			WARN_ON(!device_link_test(link, DL_FLAG_SYNC_STATE_ONLY));
+ 			WRITE_ONCE(link->status, DL_STATE_DORMANT);
+ 		}

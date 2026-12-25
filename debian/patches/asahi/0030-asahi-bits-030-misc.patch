@@ -1,0 +1,955 @@
+From: Janne Grunau <j@jannau.net>
+Date: Sun, 20 Dec 2026 17:31:39 +0100
+Subject: asahi: bits/030-misc
+
+Squashed topic branch 'bits/030-misc' from asahi-7.3.10-1
+(merge commit c922c77c51b87b987b2ec3122a684af43a48d58d).
+---
+ arch/arm64/configs/asahi.config            |  89 ++++++++++
+ arch/arm64/include/asm/cputype.h           |  28 ++++
+ arch/arm64/include/asm/memory.h            |   2 +-
+ arch/arm64/kernel/cpu_errata.c             |  12 ++
+ arch/arm64/kernel/cpufeature.c             |  12 ++
+ drivers/base/firmware_loader/main.c        |   2 +
+ drivers/gpu/drm/clients/drm_fbdev_client.c |  10 ++
+ drivers/gpu/drm/drm_fb_helper.c            |   9 +
+ drivers/gpu/drm/sysfb/simpledrm.c          |   6 +
+ drivers/mmc/host/sdhci-pci-core.c          |  18 +-
+ drivers/pinctrl/pinctrl-apple-gpio.c       |  21 ++-
+ drivers/pmdomain/apple/Kconfig             |   7 +
+ drivers/pmdomain/apple/Makefile            |   1 +
+ drivers/pmdomain/apple/pmgr-pwrstate.c     |   2 +
+ drivers/pmdomain/apple/pmp-report.c        | 256 +++++++++++++++++++++++++++++
+ drivers/tty/serial/samsung_tty.c           |  95 +++++++----
+ include/drm/drm_fb_helper.h                |   6 +
+ kernel/power/hibernate.c                   |   4 +-
+ 18 files changed, 538 insertions(+), 42 deletions(-)
+ create mode 100644 arch/arm64/configs/asahi.config
+ create mode 100644 drivers/pmdomain/apple/pmp-report.c
+
+diff --git a/arch/arm64/configs/asahi.config b/arch/arm64/configs/asahi.config
+new file mode 100644
+index 0000000..f1a1f91
+--- /dev/null
++++ b/arch/arm64/configs/asahi.config
+@@ -0,0 +1,89 @@
++CONFIG_RUST=y
++CONFIG_ARM64_ACTLR_STATE=y
++CONFIG_ARCH_APPLE=y
++# CONFIG_ARM64_4K_PAGES is not set
++CONFIG_ARM64_16K_PAGES=y
++# CONFIG_ARM64_64K_PAGES is not set
++CONFIG_ARM64_MEMORY_MODEL_CONTROL=y
++CONFIG_ARM_APPLE_CPUIDLE=y
++CONFIG_ARM_APPLE_SOC_CPUFREQ=m
++CONFIG_BT_BRCMEXT=y
++CONFIG_BT_HCIBCM4377=m
++CONFIG_PCIE_APPLE=m
++CONFIG_NVME_APPLE=m
++CONFIG_BRCMFMAC=m
++CONFIG_BRCMFMAC_PCIE=y
++CONFIG_TOUCHSCREEN_APPLE_Z2=m
++CONFIG_INPUT_MACSMC_INPUT=m
++CONFIG_I2C_APPLE=m
++CONFIG_SPI_APPLE=m
++CONFIG_SPMI_APPLE=m
++CONFIG_PINCTRL_APPLE_GPIO=m
++CONFIG_GPIO_MACSMC=m
++CONFIG_POWER_RESET_MACSMC=m
++CONFIG_MACSMC_POWER=m
++CONFIG_SENSORS_MACSMC_HWMON=m
++CONFIG_APPLE_WATCHDOG=m
++CONFIG_VIDEO_APPLE_AVD=m
++CONFIG_VIDEO_APPLE_ISP=m
++CONFIG_V4L_MEM2MEM_DRIVERS=y
++CONFIG_VIDEO_APPLE_MSR=m
++CONFIG_DRM=y
++CONFIG_DRM_ASAHI=m
++CONFIG_DRM_ADP=m
++CONFIG_DRM_APPLE=m
++CONFIG_DRM_APPLE_AUDIO=y
++CONFIG_SND_SOC_APPLE_AOP_AUDIO=m
++CONFIG_SND_SOC_APPLE_MCA=m
++CONFIG_SND_SOC_APPLE_MACAUDIO=m
++CONFIG_SND_SOC_CS42L83=m
++CONFIG_SND_SOC_CS42L84=m
++CONFIG_SND_SOC_TAS2764=m
++CONFIG_SND_SOC_TAS2770=m
++CONFIG_HID_APPLE=m
++CONFIG_HID_APPLE_ACTUATOR=m
++CONFIG_HID_MAGICMOUSE=m
++CONFIG_SERIAL_SAMSUNG=y
++CONFIG_SERIAL_SAMSUNG_CONSOLE=y
++CONFIG_HID_DOCKCHANNEL=m
++CONFIG_SPI_HID_APPLE_OF=m
++CONFIG_SPI_HID_APPLE_CORE=m
++CONFIG_USB_DWC3_APPLE=m
++CONFIG_USB_XHCI_PCI_ASMEDIA=y
++CONFIG_RTC_DRV_MACSMC=m
++CONFIG_APPLE_ADMAC=m
++CONFIG_APPLE_SIO=m
++CONFIG_MFD_MACSMC=m
++CONFIG_COMMON_CLK_APPLE_NCO=m
++CONFIG_APPLE_DART=m
++CONFIG_APPLE_DOCKCHANNEL=m
++CONFIG_APPLE_MAILBOX=y
++CONFIG_APPLE_PMGR_MISC=y
++CONFIG_APPLE_RTKIT=y
++CONFIG_APPLE_RTKIT_HELPER=m
++CONFIG_APPLE_SART=m
++CONFIG_RUST_APPLE_RTKIT=y
++CONFIG_APPLE_AOP=m
++CONFIG_APPLE_SEP=m
++CONFIG_APPLE_PMGR_PWRSTATE=y
++CONFIG_APPLE_PMP=m
++CONFIG_APPLE_PMP_REPORT=y
++CONFIG_IIO_AOP_SENSOR_LAS=m
++CONFIG_IIO_AOP_SENSOR_ALS=m
++CONFIG_RUST_FW_LOADER_ABSTRACTIONS=y
++CONFIG_PWM_APPLE=m
++CONFIG_APPLE_AIC=y
++CONFIG_PHY_APPLE_ATC=m
++CONFIG_PHY_APPLE_DPTX=m
++CONFIG_APPLE_M1_CPU_PMU=y
++CONFIG_NVMEM_APPLE_EFUSES=m
++CONFIG_NVMEM_APPLE_SPMI=m
++CONFIG_MUX_APPLE_DPXBAR=m
++CONFIG_TYPEC_TPS6598X=m
++CONFIG_TYPEC_SN201202X=m
++CONFIG_RESET_APPLE_CIO=m
++CONFIG_USB4=y
++CONFIG_USB4_APPLE_SOC=m
++CONFIG_NET_VENDOR_AQUANTIA=y
++CONFIG_AQTION=m
++CONFIG_TIGON3=m
+diff --git a/arch/arm64/include/asm/cputype.h b/arch/arm64/include/asm/cputype.h
+index 1fa2961..86adfeb 100644
+--- a/arch/arm64/include/asm/cputype.h
++++ b/arch/arm64/include/asm/cputype.h
+@@ -155,6 +155,18 @@
+ #define APPLE_CPU_PART_M2_AVALANCHE_PRO	0x035
+ #define APPLE_CPU_PART_M2_BLIZZARD_MAX	0x038
+ #define APPLE_CPU_PART_M2_AVALANCHE_MAX	0x039
++#define APPLE_CPU_PART_M3_SAWTOOTH	0x042
++#define APPLE_CPU_PART_M3_EVEREST	0x043
++#define APPLE_CPU_PART_M3_SAWTOOTH_PRO	0x044
++#define APPLE_CPU_PART_M3_EVEREST_PRO	0x045
++#define APPLE_CPU_PART_M3_SAWTOOTH_MAX	0x048
++#define APPLE_CPU_PART_M3_EVEREST_MAX	0x049
++#define APPLE_CPU_PART_M4_DONAN_ECORE	0x052
++#define APPLE_CPU_PART_M4_DONAN_PCORE	0x053
++#define APPLE_CPU_PART_A18_PRO_TAHITI_ECORE	0x060
++#define APPLE_CPU_PART_A18_PRO_TAHITI_PCORE	0x061
++#define APPLE_CPU_PART_M5_PRO_SOTRA_MCORE	0x064
++#define APPLE_CPU_PART_M5_PRO_SOTRA_PCORE	0x065
+ 
+ #define AMPERE_CPU_PART_AMPERE1		0xAC3
+ #define AMPERE_CPU_PART_AMPERE1A	0xAC4
+@@ -250,6 +262,22 @@
+ #define MIDR_APPLE_M2_AVALANCHE_PRO MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M2_AVALANCHE_PRO)
+ #define MIDR_APPLE_M2_BLIZZARD_MAX MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M2_BLIZZARD_MAX)
+ #define MIDR_APPLE_M2_AVALANCHE_MAX MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M2_AVALANCHE_MAX)
++#define MIDR_APPLE_M3_SAWTOOTH MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M3_SAWTOOTH)
++#define MIDR_APPLE_M3_EVEREST MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M3_EVEREST)
++#define MIDR_APPLE_M3_SAWTOOTH_PRO MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M3_SAWTOOTH_PRO)
++#define MIDR_APPLE_M3_EVEREST_PRO MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M3_EVEREST_PRO)
++#define MIDR_APPLE_M3_SAWTOOTH_MAX MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M3_SAWTOOTH_MAX)
++#define MIDR_APPLE_M3_EVEREST_MAX MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M3_EVEREST_MAX)
++#define MIDR_APPLE_M4_DONAN_ECORE MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M4_DONAN_ECORE)
++#define MIDR_APPLE_M4_DONAN_PCORE MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M4_DONAN_PCORE)
++#define MIDR_APPLE_A18_PRO_TAHITI_ECORE \
++	MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_A18_PRO_TAHITI_ECORE)
++#define MIDR_APPLE_A18_PRO_TAHITI_PCORE \
++	MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_A18_PRO_TAHITI_PCORE)
++#define MIDR_APPLE_M5_PRO_SOTRA_MCORE \
++	MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M5_PRO_SOTRA_MCORE)
++#define MIDR_APPLE_M5_PRO_SOTRA_PCORE \
++	MIDR_CPU_MODEL(ARM_CPU_IMP_APPLE, APPLE_CPU_PART_M5_PRO_SOTRA_PCORE)
+ #define MIDR_AMPERE1 MIDR_CPU_MODEL(ARM_CPU_IMP_AMPERE, AMPERE_CPU_PART_AMPERE1)
+ #define MIDR_AMPERE1A MIDR_CPU_MODEL(ARM_CPU_IMP_AMPERE, AMPERE_CPU_PART_AMPERE1A)
+ #define MIDR_MICROSOFT_AZURE_COBALT_100 MIDR_CPU_MODEL(ARM_CPU_IMP_MICROSOFT, MICROSOFT_CPU_PART_AZURE_COBALT_100)
+diff --git a/arch/arm64/include/asm/memory.h b/arch/arm64/include/asm/memory.h
+index a2b7a33..ff4a042 100644
+--- a/arch/arm64/include/asm/memory.h
++++ b/arch/arm64/include/asm/memory.h
+@@ -112,7 +112,7 @@
+ 
+ #define DIRECT_MAP_PHYSMEM_END	__pa(PAGE_END - 1)
+ 
+-#define MIN_THREAD_SHIFT	(14 + KASAN_THREAD_SHIFT)
++#define MIN_THREAD_SHIFT	(15 + KASAN_THREAD_SHIFT)
+ 
+ /*
+  * VMAP'd stacks are allocated at page granularity, so we must ensure that such
+diff --git a/arch/arm64/kernel/cpu_errata.c b/arch/arm64/kernel/cpu_errata.c
+index 84885c8..e053fb8 100644
+--- a/arch/arm64/kernel/cpu_errata.c
++++ b/arch/arm64/kernel/cpu_errata.c
+@@ -288,6 +288,18 @@ static const struct midr_range apple_cpus[] = {
+ 	MIDR_ALL_VERSIONS(MIDR_APPLE_M2_AVALANCHE_PRO),
+ 	MIDR_ALL_VERSIONS(MIDR_APPLE_M2_BLIZZARD_MAX),
+ 	MIDR_ALL_VERSIONS(MIDR_APPLE_M2_AVALANCHE_MAX),
++	MIDR_ALL_VERSIONS(MIDR_APPLE_M3_SAWTOOTH),
++	MIDR_ALL_VERSIONS(MIDR_APPLE_M3_EVEREST),
++	MIDR_ALL_VERSIONS(MIDR_APPLE_M3_SAWTOOTH_PRO),
++	MIDR_ALL_VERSIONS(MIDR_APPLE_M3_EVEREST_PRO),
++	MIDR_ALL_VERSIONS(MIDR_APPLE_M3_SAWTOOTH_MAX),
++	MIDR_ALL_VERSIONS(MIDR_APPLE_M3_EVEREST_MAX),
++	MIDR_ALL_VERSIONS(MIDR_APPLE_M4_DONAN_ECORE),
++	MIDR_ALL_VERSIONS(MIDR_APPLE_M4_DONAN_PCORE),
++	MIDR_ALL_VERSIONS(MIDR_APPLE_A18_PRO_TAHITI_ECORE),
++	MIDR_ALL_VERSIONS(MIDR_APPLE_A18_PRO_TAHITI_PCORE),
++	MIDR_ALL_VERSIONS(MIDR_APPLE_M5_PRO_SOTRA_MCORE),
++	MIDR_ALL_VERSIONS(MIDR_APPLE_M5_PRO_SOTRA_PCORE),
+ 	{},
+ };
+ 
+diff --git a/arch/arm64/kernel/cpufeature.c b/arch/arm64/kernel/cpufeature.c
+index 52bd754..39e5830 100644
+--- a/arch/arm64/kernel/cpufeature.c
++++ b/arch/arm64/kernel/cpufeature.c
+@@ -2355,6 +2355,18 @@ static bool can_trap_icv_dir_el1(const struct arm64_cpu_capabilities *entry,
+ 		MIDR_ALL_VERSIONS(MIDR_APPLE_M2_AVALANCHE_PRO),
+ 		MIDR_ALL_VERSIONS(MIDR_APPLE_M2_BLIZZARD_MAX),
+ 		MIDR_ALL_VERSIONS(MIDR_APPLE_M2_AVALANCHE_MAX),
++		MIDR_ALL_VERSIONS(MIDR_APPLE_M3_SAWTOOTH),
++		MIDR_ALL_VERSIONS(MIDR_APPLE_M3_EVEREST),
++		MIDR_ALL_VERSIONS(MIDR_APPLE_M3_SAWTOOTH_PRO),
++		MIDR_ALL_VERSIONS(MIDR_APPLE_M3_EVEREST_PRO),
++		MIDR_ALL_VERSIONS(MIDR_APPLE_M3_SAWTOOTH_MAX),
++		MIDR_ALL_VERSIONS(MIDR_APPLE_M3_EVEREST_MAX),
++		MIDR_ALL_VERSIONS(MIDR_APPLE_M4_DONAN_ECORE),
++		MIDR_ALL_VERSIONS(MIDR_APPLE_M4_DONAN_PCORE),
++		MIDR_ALL_VERSIONS(MIDR_APPLE_A18_PRO_TAHITI_ECORE),
++		MIDR_ALL_VERSIONS(MIDR_APPLE_A18_PRO_TAHITI_PCORE),
++		MIDR_ALL_VERSIONS(MIDR_APPLE_M5_PRO_SOTRA_MCORE),
++		MIDR_ALL_VERSIONS(MIDR_APPLE_M5_PRO_SOTRA_PCORE),
+ 		{},
+ 	};
+ 	struct arm_smccc_res res = {};
+diff --git a/drivers/base/firmware_loader/main.c b/drivers/base/firmware_loader/main.c
+index 24213a0..1acc584 100644
+--- a/drivers/base/firmware_loader/main.c
++++ b/drivers/base/firmware_loader/main.c
+@@ -471,6 +471,8 @@ static int fw_decompress_xz(struct device *dev, struct fw_priv *fw_priv,
+ static char fw_path_para[256];
+ static const char * const fw_path[] = {
+ 	fw_path_para,
++	"/lib/firmware/vendor/" UTS_RELEASE,
++	"/lib/firmware/vendor",
+ 	"/lib/firmware/updates/" UTS_RELEASE,
+ 	"/lib/firmware/updates",
+ 	"/lib/firmware/" UTS_RELEASE,
+diff --git a/drivers/gpu/drm/clients/drm_fbdev_client.c b/drivers/gpu/drm/clients/drm_fbdev_client.c
+index 1c16bc1..d9a258c 100644
+--- a/drivers/gpu/drm/clients/drm_fbdev_client.c
++++ b/drivers/gpu/drm/clients/drm_fbdev_client.c
+@@ -133,6 +133,7 @@ static const struct drm_client_funcs drm_fbdev_client_funcs = {
+  */
+ int drm_fbdev_client_setup(struct drm_device *dev, const struct drm_format_info *format)
+ {
++	uint32_t fmt = DRM_FORMAT_INVALID;
+ 	struct drm_fb_helper *fb_helper;
+ 	unsigned int color_mode;
+ 	int ret;
+@@ -145,6 +146,10 @@ int drm_fbdev_client_setup(struct drm_device *dev, const struct drm_format_info
+ 		case 16:
+ 			color_mode = format->depth; // could also be 15
+ 			break;
++		case 32:
++			if (format->depth == 32)
++				fmt = drm_mode_legacy_fb_format(bpp, format->depth);
++			fallthrough;
+ 		default:
+ 			color_mode = bpp;
+ 		}
+@@ -167,6 +172,11 @@ int drm_fbdev_client_setup(struct drm_device *dev, const struct drm_format_info
+ 		return -ENOMEM;
+ 	drm_fb_helper_prepare(dev, fb_helper, color_mode, NULL);
+ 
++	/* Save the format as preferred if it is a legacy FB format with
++	 * depth != 0.
++	 */
++	fb_helper->preferred_format = fmt;
++
+ 	ret = drm_client_init(dev, &fb_helper->client, "fbdev", &drm_fbdev_client_funcs);
+ 	if (ret) {
+ 		drm_err(dev, "Failed to register client: %d\n", ret);
+diff --git a/drivers/gpu/drm/drm_fb_helper.c b/drivers/gpu/drm/drm_fb_helper.c
+index 0817b63..7a61208 100644
+--- a/drivers/gpu/drm/drm_fb_helper.c
++++ b/drivers/gpu/drm/drm_fb_helper.c
+@@ -401,6 +401,7 @@ void drm_fb_helper_prepare(struct drm_device *dev, struct drm_fb_helper *helper,
+ 	helper->funcs = funcs;
+ 	helper->dev = dev;
+ 	helper->preferred_bpp = preferred_bpp;
++	helper->preferred_format = DRM_FORMAT_INVALID;
+ }
+ EXPORT_SYMBOL(drm_fb_helper_prepare);
+ 
+@@ -1415,6 +1416,14 @@ static int __drm_fb_helper_find_sizes(struct drm_fb_helper *fb_helper,
+ 		if (surface_format != DRM_FORMAT_INVALID)
+ 			break; /* found supported format */
+ 
++		/* Preserve an explicit format instead of reducing it to a color mode. */
++		if (fb_helper->preferred_format &&
++		    drm_plane_has_format(plane, fb_helper->preferred_format,
++					 DRM_FORMAT_MOD_LINEAR)) {
++			surface_format = fb_helper->preferred_format;
++			break;
++		}
++
+ 		/* try preferred color mode */
+ 		surface_format = drm_fb_helper_find_format(fb_helper,
+ 							   plane->format_types,
+diff --git a/drivers/gpu/drm/sysfb/simpledrm.c b/drivers/gpu/drm/sysfb/simpledrm.c
+index 21ddf45..4047582 100644
+--- a/drivers/gpu/drm/sysfb/simpledrm.c
++++ b/drivers/gpu/drm/sysfb/simpledrm.c
+@@ -927,6 +927,12 @@ static int simpledrm_probe(struct platform_device *pdev)
+ 	struct drm_device *dev;
+ 	int ret;
+ 
++	ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(64));
++	if (ret)
++		ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(32));
++	if (ret)
++		return dev_err_probe(&pdev->dev, ret, "Failed to set dma mask\n");
++
+ 	sdev = simpledrm_device_create(&simpledrm_driver, pdev);
+ 	if (IS_ERR(sdev))
+ 		return PTR_ERR(sdev);
+diff --git a/drivers/mmc/host/sdhci-pci-core.c b/drivers/mmc/host/sdhci-pci-core.c
+index b121d89..e73ccce 100644
+--- a/drivers/mmc/host/sdhci-pci-core.c
++++ b/drivers/mmc/host/sdhci-pci-core.c
+@@ -26,6 +26,7 @@
+ #include <linux/debugfs.h>
+ #include <linux/acpi.h>
+ #include <linux/dmi.h>
++#include <linux/of.h>
+ 
+ #include <linux/mmc/host.h>
+ #include <linux/mmc/mmc.h>
+@@ -2128,6 +2129,7 @@ static struct sdhci_pci_slot *sdhci_pci_probe_slot(
+ 	struct sdhci_host *host;
+ 	int ret, bar = first_bar + slotno;
+ 	size_t priv_size = chip->fixes ? chip->fixes->priv_size : 0;
++	u32 cd_debounce_delay_ms;
+ 
+ 	if (!(pci_resource_flags(pdev, bar) & IORESOURCE_MEM)) {
+ 		dev_err(&pdev->dev, "BAR %d is not iomem. Aborting.\n", bar);
+@@ -2194,6 +2196,10 @@ static struct sdhci_pci_slot *sdhci_pci_probe_slot(
+ 	if (host->mmc->caps & MMC_CAP_CD_WAKE)
+ 		device_init_wakeup(&pdev->dev, true);
+ 
++	if (device_property_read_u32(&pdev->dev, "cd-debounce-delay-ms",
++				     &cd_debounce_delay_ms))
++		cd_debounce_delay_ms = 200;
++
+ 	if (slot->cd_idx >= 0) {
+ 		struct gpiod_lookup_table *cd_gpio_lookup_table;
+ 
+@@ -2212,7 +2218,7 @@ static struct sdhci_pci_slot *sdhci_pci_probe_slot(
+ 			ret = mmc_gpiod_request_cd(host->mmc, NULL,
+ 						   slot->cd_idx,
+ 						   slot->cd_override_level,
+-						   0);
++						   cd_debounce_delay_ms * 1000);
+ 		if (ret == -EPROBE_DEFER)
+ 			goto remove;
+ 
+@@ -2220,6 +2226,16 @@ static struct sdhci_pci_slot *sdhci_pci_probe_slot(
+ 			dev_warn(&pdev->dev, "failed to setup card detect gpio\n");
+ 			slot->cd_idx = -1;
+ 		}
++	} else if (is_of_node(pdev->dev.fwnode)) {
++		/* Allow all OF systems to use a CD GPIO if provided */
++
++		ret = mmc_gpiod_request_cd(host->mmc, "cd", 0,
++					   slot->cd_override_level,
++					   cd_debounce_delay_ms * 1000);
++		if (ret == -EPROBE_DEFER)
++			goto remove;
++		else if (ret == 0)
++			slot->cd_idx = 0;
+ 	}
+ 
+ 	if (chip->fixes && chip->fixes->add_host)
+diff --git a/drivers/pinctrl/pinctrl-apple-gpio.c b/drivers/pinctrl/pinctrl-apple-gpio.c
+index 6305b96..6b26a23 100644
+--- a/drivers/pinctrl/pinctrl-apple-gpio.c
++++ b/drivers/pinctrl/pinctrl-apple-gpio.c
+@@ -66,6 +66,13 @@ struct apple_gpio_pinctrl {
+ #define REG_GPIOx_DRIVE_STRENGTH1 GENMASK(23, 22)
+ #define REG_IRQ(g, x)        (0x800 + 0x40 * (g) + 4 * ((x) >> 5))
+ 
++static bool apple_gpio_readable_register(struct device *dev, unsigned int reg)
++{
++	struct apple_gpio_pinctrl *pctl = dev_get_drvdata(dev);
++
++	return gpiochip_line_is_valid(&pctl->gpio_chip, reg / 4);
++}
++
+ static const struct regmap_config regmap_config = {
+ 	.reg_bits = 32,
+ 	.val_bits = 32,
+@@ -75,6 +82,7 @@ static const struct regmap_config regmap_config = {
+ 	.num_reg_defaults_raw = 512,
+ 	.use_relaxed_mmio = true,
+ 	.use_raw_spinlock = true,
++	.readable_reg = apple_gpio_readable_register,
+ };
+ 
+ /* No locking needed to mask/unmask IRQs as the interrupt mode is per pin-register. */
+@@ -90,6 +98,13 @@ static u32 apple_gpio_get_reg(struct apple_gpio_pinctrl *pctl,
+ 	int ret;
+ 	u32 val;
+ 
++	if (!pctl->map)	{
++		pctl->map = devm_regmap_init_mmio(pctl->dev, pctl->base, &regmap_config);
++		if (IS_ERR(pctl->map))
++			return dev_err_probe(pctl->dev, PTR_ERR(pctl->map),
++					"Failed to create regmap\n");
++	}
++
+ 	ret = regmap_read(pctl->map, REG_GPIO(pin), &val);
+ 	if (ret)
+ 		return 0;
+@@ -475,11 +490,6 @@ static int apple_gpio_pinctrl_probe(struct platform_device *pdev)
+ 	if (IS_ERR(pctl->base))
+ 		return PTR_ERR(pctl->base);
+ 
+-	pctl->map = devm_regmap_init_mmio(&pdev->dev, pctl->base, &regmap_config);
+-	if (IS_ERR(pctl->map))
+-		return dev_err_probe(&pdev->dev, PTR_ERR(pctl->map),
+-				     "Failed to create regmap\n");
+-
+ 	for (i = 0; i < npins; i++) {
+ 		pins[i].number = i;
+ 		pins[i].name = devm_kasprintf(&pdev->dev, GFP_KERNEL, "PIN%u", i);
+@@ -522,6 +532,7 @@ static int apple_gpio_pinctrl_probe(struct platform_device *pdev)
+ }
+ 
+ static const struct of_device_id apple_gpio_pinctrl_of_match[] = {
++	{ .compatible = "apple,t8140-pinctrl", },
+ 	{ .compatible = "apple,t8103-pinctrl", },
+ 	{ .compatible = "apple,pinctrl", },
+ 	{ }
+diff --git a/drivers/pmdomain/apple/Kconfig b/drivers/pmdomain/apple/Kconfig
+index a8973f8..f1bff6b 100644
+--- a/drivers/pmdomain/apple/Kconfig
++++ b/drivers/pmdomain/apple/Kconfig
+@@ -14,4 +14,11 @@ config APPLE_PMGR_PWRSTATE
+ 	  controls for SoC devices. This driver manages them through the
+ 	  generic power domain framework, and also provides reset support.
+ 
++config APPLE_PMP_REPORT
++	bool "Apple PMP report control"
++	depends on 64BIT
++	depends on OF
++	depends on PM
++	select PM_GENERIC_DOMAINS
++
+ endif
+diff --git a/drivers/pmdomain/apple/Makefile b/drivers/pmdomain/apple/Makefile
+index 53665af..b098b20 100644
+--- a/drivers/pmdomain/apple/Makefile
++++ b/drivers/pmdomain/apple/Makefile
+@@ -1,2 +1,3 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ obj-$(CONFIG_APPLE_PMGR_PWRSTATE)	+= pmgr-pwrstate.o
++obj-$(CONFIG_APPLE_PMP_REPORT)	+= pmp-report.o
+diff --git a/drivers/pmdomain/apple/pmgr-pwrstate.c b/drivers/pmdomain/apple/pmgr-pwrstate.c
+index 52bf2bf..da5ad41 100644
+--- a/drivers/pmdomain/apple/pmgr-pwrstate.c
++++ b/drivers/pmdomain/apple/pmgr-pwrstate.c
+@@ -288,6 +288,8 @@ static int apple_pmgr_ps_probe(struct platform_device *pdev)
+ 			/* Turn it on so pm_genpd_init does not fail */
+ 			active = apple_pmgr_ps_power_on(&ps->genpd) == 0;
+ 		}
++	} else if (active) {
++		ps->genpd.flags |= GENPD_FLAG_ACTIVE_WAKEUP;
+ 	}
+ 
+ 	/* Turn on auto-PM if the domain is already on */
+diff --git a/drivers/pmdomain/apple/pmp-report.c b/drivers/pmdomain/apple/pmp-report.c
+new file mode 100644
+index 0000000..39a10a0
+--- /dev/null
++++ b/drivers/pmdomain/apple/pmp-report.c
+@@ -0,0 +1,256 @@
++// SPDX-License-Identifier: GPL-2.0-only OR MIT
++/*
++ * Apple SoC PMP power state reporting driver
++ *
++ * Copyright The Asahi Linux Contributors
++ */
++
++#include <linux/iopoll.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++#include <linux/pm_domain.h>
++
++#define PMP_REPORT_READY 0x1
++
++struct apple_pmp_report_offsets {
++	u32 tgt_read;
++	u32 tgt_write;
++	u32 actual;
++	u32 status;
++};
++
++struct apple_pmp_report {
++	struct device *dev;
++	const struct apple_pmp_report_offsets *offsets;
++	void __iomem *base;
++	spinlock_t lock;
++};
++
++static int apple_pmp_report_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct device_node *np = dev->of_node;
++	struct apple_pmp_report *rep;
++	int ret;
++
++	rep = devm_kzalloc(dev, sizeof(*rep), GFP_KERNEL);
++	if (!rep)
++		return -ENOMEM;
++
++	spin_lock_init(&rep->lock);
++	rep->dev = dev;
++	rep->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(rep->base))
++		return PTR_ERR(rep->base);
++	rep->offsets = of_device_get_match_data(dev);
++	dev_set_drvdata(dev, rep);
++	ret = of_platform_populate(np, NULL, NULL, dev);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to create child devices\n");
++
++	return 0;
++}
++
++static const struct apple_pmp_report_offsets apple_pmp_offsets_t600x = {
++	.tgt_read = 0xf80,
++	.tgt_write = 0x107c0,
++	.actual = 0x1000,
++	.status = 0x10,
++};
++
++static const struct apple_pmp_report_offsets apple_pmp_offsets_t602x = {
++	.tgt_read = 0x2000,
++	.tgt_write = 0x11000,
++	.actual = 0x2080,
++	.status = 0x10,
++};
++
++static const struct apple_pmp_report_offsets apple_pmp_offsets_t6030 = {
++	.tgt_read = 0x1180,
++	.tgt_write = 0x108c0,
++	.actual = 0x11c0,
++	.status = 0x10,
++};
++
++static const struct apple_pmp_report_offsets apple_pmp_offsets_t8112 = {
++	.tgt_read = 0xa00,
++	.tgt_write = 0x10500,
++	.actual = 0xa40,
++	.status = 0x10,
++};
++
++static const struct apple_pmp_report_offsets apple_pmp_offsets_t8122 = {
++	.tgt_read = 0x1000,
++	.tgt_write = 0x10800,
++	.actual = 0x1080,
++	.status = 0x10,
++};
++
++static const struct of_device_id apple_pmp_report_of_match[] = {
++	{ .compatible = "apple,t6000-pmp-v2-report", .data = &apple_pmp_offsets_t600x },
++	{ .compatible = "apple,t6020-pmp-v2-report", .data = &apple_pmp_offsets_t602x },
++	{ .compatible = "apple,t6030-pmp-v2-report", .data = &apple_pmp_offsets_t6030 },
++	{ .compatible = "apple,t8112-pmp-v2-report", .data = &apple_pmp_offsets_t8112 },
++	{ .compatible = "apple,t8122-pmp-v2-report", .data = &apple_pmp_offsets_t8122 },
++	{}
++};
++
++static struct platform_driver apple_pmp_report_driver = {
++	.probe = apple_pmp_report_probe,
++	.driver = {
++		.name = "apple-pmp-report",
++		.of_match_table = apple_pmp_report_of_match,
++	},
++};
++
++struct apple_pmp_report_entry {
++	struct device *dev;
++	struct generic_pm_domain genpd;
++	u32 id;
++};
++
++#define genpd_to_apple_pmp_report_entry(_genpd) \
++	container_of(_genpd, struct apple_pmp_report_entry, genpd)
++
++static int apple_pmp_report_set_state(struct generic_pm_domain *genpd, bool enable)
++{
++	struct apple_pmp_report_entry *ent = genpd_to_apple_pmp_report_entry(genpd);
++	struct apple_pmp_report *rep = dev_get_drvdata(ent->dev->parent);
++	u64 bit_val = 1 << ent->id;
++	u64 val;
++	unsigned long flags;
++
++	spin_lock_irqsave(&rep->lock, flags);
++	val = readq(rep->base + rep->offsets->tgt_read);
++	val &= ~bit_val;
++	if (enable)
++		val |= bit_val;
++	writeq(val, rep->base + rep->offsets->tgt_write);
++	spin_unlock_irqrestore(&rep->lock, flags);
++	val = readq(rep->base + rep->offsets->status);
++	if ((val & PMP_REPORT_READY) == 0)
++		return 0;
++	return readq_poll_timeout_atomic(
++		rep->base + rep->offsets->actual,
++		val,
++		!!(val & bit_val) == !!enable,
++		100,
++		50000);
++}
++
++static int apple_pmp_report_entry_power_on(struct generic_pm_domain *genpd)
++{
++	return apple_pmp_report_set_state(genpd, true);
++}
++
++static int apple_pmp_report_entry_power_off(struct generic_pm_domain *genpd)
++{
++	return apple_pmp_report_set_state(genpd, false);
++}
++
++static int apple_pmp_report_entry_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct device_node *node = dev->of_node;
++	struct apple_pmp_report_entry *ent;
++	int ret;
++	const char *name;
++	struct of_phandle_iterator it;
++
++	ent = devm_kzalloc(dev, sizeof(*ent), GFP_KERNEL);
++	if (!ent)
++		return -ENOMEM;
++
++	ent->dev = dev;
++
++	ret = of_property_read_u32(node, "reg", &ent->id);
++	if (ret)
++		return dev_err_probe(dev, ret, "missing reg property\n");
++
++	ret = of_property_read_string(node, "label", &name);
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "missing label property\n");
++
++	if (of_property_read_bool(node, "apple,always-on")) {
++		ent->genpd.flags |= GENPD_FLAG_ACTIVE_WAKEUP;
++		apple_pmp_report_set_state(&ent->genpd, true);
++	}
++
++	ent->genpd.name = name;
++	ent->genpd.power_on = apple_pmp_report_entry_power_on;
++	ent->genpd.power_off = apple_pmp_report_entry_power_off;
++
++	ret = pm_genpd_init(&ent->genpd, NULL, true);
++	if (ret)
++		return dev_err_probe(dev, ret, "pm_genpd_init failed\n");
++
++	ret = of_genpd_add_provider_simple(node, &ent->genpd);
++	if (ret)
++		return dev_err_probe(dev, ret, "of_genpd_add_provider_simple failed\n");
++
++	of_for_each_phandle(&it, ret, node, "power-domains", "#power-domain-cells", -1) {
++		struct of_phandle_args parent, child;
++
++		parent.np = it.node;
++		parent.args_count = of_phandle_iterator_args(&it, parent.args, MAX_PHANDLE_ARGS);
++		child.np = node;
++		child.args_count = 0;
++		ret = of_genpd_add_subdomain(&parent, &child);
++
++		if (ret == -EPROBE_DEFER) {
++			of_node_put(parent.np);
++			goto err_remove;
++		} else if (ret < 0) {
++			dev_err(dev, "failed to add to parent domain: %d (%s -> %s)\n",
++				ret, it.node->name, node->name);
++			of_node_put(parent.np);
++			goto err_remove;
++		}
++	}
++
++	pm_genpd_remove_device(dev);
++
++	return 0;
++err_remove:
++	of_genpd_del_provider(node);
++	pm_genpd_remove(&ent->genpd);
++	return ret;
++}
++
++static const struct of_device_id apple_pmp_report_entry_of_match[] = {
++	{ .compatible = "apple,t6000-pmp-v2-report-entry" },
++	{}
++};
++
++static struct platform_driver apple_pmp_report_entry_driver = {
++	.probe = apple_pmp_report_entry_probe,
++	.driver = {
++		.name = "apple-pmp-report-entry",
++		.of_match_table = apple_pmp_report_entry_of_match,
++	},
++};
++
++MODULE_DEVICE_TABLE(of, apple_pmp_report_of_match);
++MODULE_DEVICE_TABLE(of, apple_pmp_report_entry_of_match);
++
++static int __init apple_pmp_report_init(void)
++{
++	platform_driver_register(&apple_pmp_report_entry_driver);
++	platform_driver_register(&apple_pmp_report_driver);
++	return 0;
++}
++
++static void __exit apple_pmp_report_exit(void)
++{
++	platform_driver_unregister(&apple_pmp_report_entry_driver);
++	platform_driver_unregister(&apple_pmp_report_driver);
++}
++
++module_init(apple_pmp_report_init);
++module_exit(apple_pmp_report_exit);
++
++MODULE_DESCRIPTION("PMP power state reporting driver for Apple SoCs");
++MODULE_LICENSE("Dual MIT/GPL");
+diff --git a/drivers/tty/serial/samsung_tty.c b/drivers/tty/serial/samsung_tty.c
+index 34dcec0..696e02d 100644
+--- a/drivers/tty/serial/samsung_tty.c
++++ b/drivers/tty/serial/samsung_tty.c
+@@ -34,6 +34,7 @@
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_runtime.h>
+ #include <linux/serial.h>
+ #include <linux/serial_core.h>
+ #include <linux/serial_s3c.h>
+@@ -1289,30 +1290,49 @@ static int apple_s5l_serial_startup(struct uart_port *port)
+ 	return ret;
+ }
+ 
++static int __maybe_unused s3c24xx_serial_runtime_suspend(struct device *dev)
++{
++	struct uart_port *port = dev_get_drvdata(dev);
++	struct s3c24xx_uart_port *ourport = to_ourport(port);
++	int timeout = 10000;
++
++	while (--timeout && !s3c24xx_serial_txempty_nofifo(port))
++		udelay(100);
++
++	if (!IS_ERR(ourport->baudclk))
++		clk_disable_unprepare(ourport->baudclk);
++
++	clk_disable_unprepare(ourport->clk);
++	return 0;
++};
++
++static int __maybe_unused s3c24xx_serial_runtime_resume(struct device *dev)
++{
++	struct uart_port *port = dev_get_drvdata(dev);
++	struct s3c24xx_uart_port *ourport = to_ourport(port);
++
++	clk_prepare_enable(ourport->clk);
++
++	if (!IS_ERR(ourport->baudclk))
++		clk_prepare_enable(ourport->baudclk);
++	return 0;
++};
++
+ static void s3c24xx_serial_pm(struct uart_port *port, unsigned int level,
+ 			      unsigned int old)
+ {
+ 	struct s3c24xx_uart_port *ourport = to_ourport(port);
+-	int timeout = 10000;
+ 
+ 	ourport->pm_level = level;
+ 
+ 	switch (level) {
+-	case 3:
+-		while (--timeout && !s3c24xx_serial_txempty_nofifo(port))
+-			udelay(100);
+-
+-		if (!IS_ERR(ourport->baudclk))
+-			clk_disable_unprepare(ourport->baudclk);
+-
+-		clk_disable_unprepare(ourport->clk);
++	case UART_PM_STATE_OFF:
++		pm_runtime_mark_last_busy(port->dev);
++		pm_runtime_put_sync(port->dev);
+ 		break;
+ 
+-	case 0:
+-		clk_prepare_enable(ourport->clk);
+-
+-		if (!IS_ERR(ourport->baudclk))
+-			clk_prepare_enable(ourport->baudclk);
++	case UART_PM_STATE_ON:
++		pm_runtime_get_sync(port->dev);
+ 		break;
+ 	default:
+ 		dev_err(port->dev, "s3c24xx_serial: unknown pm %d\n", level);
+@@ -2032,18 +2052,15 @@ static int s3c24xx_serial_probe(struct platform_device *pdev)
+ 		}
+ 	}
+ 
++	pm_runtime_get_noresume(&pdev->dev);
++	pm_runtime_set_active(&pdev->dev);
++	pm_runtime_enable(&pdev->dev);
++
+ 	dev_dbg(&pdev->dev, "%s: adding port\n", __func__);
+ 	uart_add_one_port(&s3c24xx_uart_drv, &ourport->port);
+ 	platform_set_drvdata(pdev, &ourport->port);
+ 
+-	/*
+-	 * Deactivate the clock enabled in s3c24xx_serial_init_port here,
+-	 * so that a potential re-enablement through the pm-callback overlaps
+-	 * and keeps the clock enabled in this case.
+-	 */
+-	clk_disable_unprepare(ourport->clk);
+-	if (!IS_ERR(ourport->baudclk))
+-		clk_disable_unprepare(ourport->baudclk);
++	pm_runtime_put_sync(&pdev->dev);
+ 
+ 	probe_index++;
+ 
+@@ -2053,26 +2070,40 @@ static int s3c24xx_serial_probe(struct platform_device *pdev)
+ static void s3c24xx_serial_remove(struct platform_device *dev)
+ {
+ 	struct uart_port *port = s3c24xx_dev_to_port(&dev->dev);
++	struct s3c24xx_uart_port *ourport = to_ourport(port);
+ 
+-	if (port)
++	if (port) {
++		pm_runtime_get_sync(&dev->dev);
+ 		uart_remove_one_port(&s3c24xx_uart_drv, port);
+ 
++		clk_disable_unprepare(ourport->clk);
++		if (!IS_ERR(ourport->baudclk))
++			clk_disable_unprepare(ourport->baudclk);
++
++		pm_runtime_disable(&dev->dev);
++		pm_runtime_set_suspended(&dev->dev);
++		pm_runtime_put_noidle(&dev->dev);
++	}
++
+ 	uart_unregister_driver(&s3c24xx_uart_drv);
+ }
+ 
+ /* UART power management code */
+-#ifdef CONFIG_PM_SLEEP
+-static int s3c24xx_serial_suspend(struct device *dev)
++
++static int __maybe_unused s3c24xx_serial_suspend(struct device *dev)
+ {
+ 	struct uart_port *port = s3c24xx_dev_to_port(dev);
+ 
++	if (!console_suspend_enabled && uart_console(port))
++		device_set_wakeup_path(dev);
++
+ 	if (port)
+ 		uart_suspend_port(&s3c24xx_uart_drv, port);
+ 
+ 	return 0;
+ }
+ 
+-static int s3c24xx_serial_resume(struct device *dev)
++static int __maybe_unused s3c24xx_serial_resume(struct device *dev)
+ {
+ 	struct uart_port *port = s3c24xx_dev_to_port(dev);
+ 	struct s3c24xx_uart_port *ourport = to_ourport(port);
+@@ -2092,7 +2123,7 @@ static int s3c24xx_serial_resume(struct device *dev)
+ 	return 0;
+ }
+ 
+-static int s3c24xx_serial_resume_noirq(struct device *dev)
++static int __maybe_unused s3c24xx_serial_resume_noirq(struct device *dev)
+ {
+ 	struct uart_port *port = s3c24xx_dev_to_port(dev);
+ 	struct s3c24xx_uart_port *ourport = to_ourport(port);
+@@ -2166,13 +2197,9 @@ static int s3c24xx_serial_resume_noirq(struct device *dev)
+ static const struct dev_pm_ops s3c24xx_serial_pm_ops = {
+ 	SET_SYSTEM_SLEEP_PM_OPS(s3c24xx_serial_suspend, s3c24xx_serial_resume)
+ 	SET_NOIRQ_SYSTEM_SLEEP_PM_OPS(NULL, s3c24xx_serial_resume_noirq)
++	SET_RUNTIME_PM_OPS(s3c24xx_serial_runtime_suspend,
++			   s3c24xx_serial_runtime_resume, NULL)
+ };
+-#define SERIAL_SAMSUNG_PM_OPS	(&s3c24xx_serial_pm_ops)
+-
+-#else /* !CONFIG_PM_SLEEP */
+-
+-#define SERIAL_SAMSUNG_PM_OPS	NULL
+-#endif /* CONFIG_PM_SLEEP */
+ 
+ /* Console code */
+ 
+@@ -2660,7 +2687,7 @@ static struct platform_driver samsung_serial_driver = {
+ 	.id_table	= s3c24xx_serial_driver_ids,
+ 	.driver		= {
+ 		.name	= "samsung-uart",
+-		.pm	= SERIAL_SAMSUNG_PM_OPS,
++		.pm	= &s3c24xx_serial_pm_ops,
+ 		.of_match_table	= of_match_ptr(s3c24xx_uart_dt_match),
+ 	},
+ };
+diff --git a/include/drm/drm_fb_helper.h b/include/drm/drm_fb_helper.h
+index 0c5e5ed..fe5fcca 100644
+--- a/include/drm/drm_fb_helper.h
++++ b/include/drm/drm_fb_helper.h
+@@ -198,6 +198,12 @@ struct drm_fb_helper {
+ 	 */
+ 	int preferred_bpp;
+ 
++	/**
++	 * @preferred_format: Explicit driver-preferred framebuffer format, or
++	 * zero to select a format from @preferred_bpp.
++	 */
++	u32 preferred_format;
++
+ #ifdef CONFIG_FB_DEFERRED_IO
+ 	/**
+ 	 * @fbdefio:
+diff --git a/kernel/power/hibernate.c b/kernel/power/hibernate.c
+index c13f68a..af4a194 100644
+--- a/kernel/power/hibernate.c
++++ b/kernel/power/hibernate.c
+@@ -33,6 +33,7 @@
+ #include <linux/ktime.h>
+ #include <linux/security.h>
+ #include <linux/secretmem.h>
++#include <linux/of.h>
+ #include <trace/events/power.h>
+ 
+ #include "power.h"
+@@ -110,7 +111,8 @@ bool hibernation_available(void)
+ {
+ 	return nohibernate == 0 &&
+ 		!security_locked_down(LOCKDOWN_HIBERNATION) &&
+-		!secretmem_active() && !cxl_mem_active();
++		!secretmem_active() && !cxl_mem_active() &&
++		!of_machine_is_compatible("apple,arm-platform");
+ }
+ 
+ /**
