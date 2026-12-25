@@ -53,3 +53,7 @@
 -m CONFIG_VIDEO_APPLE_AVD
 -m CONFIG_VIDEO_APPLE_ISP
 -m CONFIG_VIDEO_APPLE_MSR
+# m1n1/U-Boot hand over with the SoC watchdog armed. Build the driver in, so that it is serviced
+# from early boot on: as a module it ends up on the watchdog module blacklist and the machine
+# resets about a minute after boot.
+-e CONFIG_APPLE_WATCHDOG
