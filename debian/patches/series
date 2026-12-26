@@ -54,3 +54,4 @@ asahi/0053-dt-bindings-gpio-apple-smc-Add-compatible-for-gp00-k.patch
 asahi/0054-gpio-gpio-macsmc-Support-gp00-GPIO-keys.patch
 asahi/0055-mfd-macsmc-Add-second-gpio-subdevice-for-gp00-keys.patch
 asahi/0056-fixup-rust-helpers-Add-dma_mapping_error-helper.patch
+pve-asahi/0057-nvme-apple-preserve-the-controller-page-offset-of-bo.patch

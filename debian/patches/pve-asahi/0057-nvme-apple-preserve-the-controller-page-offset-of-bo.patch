@@ -1,0 +1,50 @@
+From: pve-asahi builder <pve-asahi@localhost>
+Date: Sat, 26 Dec 2026 15:30:22 +0000
+Subject: nvme-apple: preserve the controller page offset of bounced segments
+
+Direct I/O no longer requires block aligned buffers, only the queue's
+dma_alignment of 4 bytes. QEMU 11 uses that and reads 64k into a buffer
+that starts 16 bytes into a page, which leaves a 16 byte segment at the
+end of the request.
+
+On arm64 such a small DMA_FROM_DEVICE segment is bounced through swiotlb
+(CONFIG_DMA_BOUNCE_UNALIGNED_KMALLOC), as the ANS2 device is not marked
+dma-coherent. swiotlb aligns its slots to 2k unless the device sets a
+min_align_mask, so the segment that started at the beginning of a page
+gets an address with an offset of 0x800. That ends up as an entry in the
+PRP list, where no offset is allowed, and the ANS2 firmware asserts:
+
+  nvme-apple 27bcc0000.nvme: RTKit: co-processor has crashed
+  nvme-apple 27bcc0000.nvme: RTKit: Message (id=1): assert failed:
+    [11312]:PRP Accelrator error: 0x1
+
+All I/O fails from then on until the machine is reset. Seen on a Mac
+mini (M2) by running "qemu-img convert -t none" to a qcow2 file, and by
+importing a disk in Proxmox VE.
+
+Set the min_align_mask to the controller page size like nvme-pci does,
+so that swiotlb keeps the offset within the controller page.
+
+Signed-off-by: pve-asahi builder <pve-asahi@localhost>
+---
+ drivers/nvme/host/apple.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/nvme/host/apple.c b/drivers/nvme/host/apple.c
+index a0f82bc..42e2fcd 100644
+--- a/drivers/nvme/host/apple.c
++++ b/drivers/nvme/host/apple.c
+@@ -1160,6 +1160,13 @@ static void apple_nvme_reset_work(struct work_struct *work)
+ 	 * Limit the max command size to prevent iod->sg allocations going
+ 	 * over a single page.
+ 	 */
++	/*
++	 * A bounced segment has to keep its offset within the controller page:
++	 * only the first PRP entry may carry one. Without this, swiotlb hands
++	 * out addresses aligned to its 2K slots only.
++	 */
++	dma_set_min_align_mask(anv->dev, NVME_CTRL_PAGE_SIZE - 1);
++
+ 	anv->ctrl.max_hw_sectors = min_t(u32, NVME_MAX_KB_SZ << 1,
+ 					 dma_max_mapping_size(anv->dev) >> 9);
+ 	anv->ctrl.max_segments = NVME_MAX_SEGS;
