@@ -1,3 +1,10 @@
+proxmox-kernel-7.3 (7.3.11-1asahi3) trixie; urgency=medium
+
+  * nvme-apple: fix a crash of the NVMe controller firmware on direct
+    I/O with unaligned buffers, as issued by QEMU 11.
+
+ -- pve-asahi builder <root@macmini.home.arpa>  Sat, 26 Dec 2026 15:30:24 +0000
+
 proxmox-kernel-7.3 (7.3.11-1asahi2) trixie; urgency=medium
 
   * arm64: build the Apple SoC watchdog driver in, fixes resets one
