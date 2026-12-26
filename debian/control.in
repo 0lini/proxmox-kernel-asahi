@@ -1,7 +1,7 @@
 Source: proxmox-kernel-@KVMAJMIN@
 Section: devel
 Priority: optional
-Maintainer: Proxmox Support Team <support@proxmox.com>
+Maintainer: pve-asahi maintainers <0lini@users.noreply.github.com>
 Build-Depends: asciidoc-base,
                automake,
                bc,
@@ -40,8 +40,8 @@ Build-Depends: asciidoc-base,
                zstd,
 Build-Conflicts: proxmox-headers-@KVNAME@,
 Standards-Version: 4.6.2
-Vcs-Git: git://git.proxmox.com/git/proxmox-kernel.git
-Vcs-Browser: https://git.proxmox.com/?p=proxmox-kernel.git
+Vcs-Git: https://github.com/0lini/proxmox-kernel-asahi.git -b asahi/7.3
+Vcs-Browser: https://github.com/0lini/proxmox-kernel-asahi
 
 Package: linux-tools-@KVMAJMIN@
 Architecture: any

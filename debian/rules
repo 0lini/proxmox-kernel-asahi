@@ -144,7 +144,7 @@ $(STAMPS)/templates: $(STAMPS)/control-check
 # debian/source-commit is written by the gbp postexport hook, as the
 # exported tree carries no git metadata
 debian/SOURCE:
-	printf 'git clone git://git.proxmox.com/git/proxmox-kernel.git\ngit checkout %s\n' \
+	printf 'git clone https://github.com/0lini/proxmox-kernel-asahi.git\ngit checkout %s\n' \
 	    "$$(cat debian/source-commit 2>/dev/null || git rev-parse HEAD 2>/dev/null || echo unknown)" > $@
 
 build: $(STAMPS)/compile $(STAMPS)/tools-compile $(STAMPS)/modules-compile
