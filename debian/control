@@ -40,7 +40,7 @@ Build-Depends: asciidoc-base,
                zstd,
 Build-Conflicts: proxmox-headers-7.3.11-1asahi4-pve,
 Standards-Version: 4.6.2
-Vcs-Git: https://github.com/0lini/proxmox-kernel-asahi.git -b asahi/7.3
+Vcs-Git: https://github.com/0lini/proxmox-kernel-asahi.git -b pve-asahi/7.3
 Vcs-Browser: https://github.com/0lini/proxmox-kernel-asahi
 
 Package: linux-tools-7.3
